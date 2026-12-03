@@ -371,6 +371,7 @@ function say(t, d = 3) { const m = $('msg'); m.textContent = t; m.style.opacity 
 
 // ---------- ending: the giant flower blooms at the planet's crown
 let ending = null;
+let breedT = 0;
 function startEnding() {
   say('🌸 12개 지역 모두 복원! 대왕 꽃이 피어납니다!', 6);
   const dir = new THREE.Vector3(0, 1, 0);
@@ -515,18 +516,19 @@ function loadGlbA(sp) {
   if (!aGltf[sp]) aGltf[sp] = new Promise((res) => new GLTFLoader().load('./models/animals/' + sp + '.glb', res, undefined, () => res(null)));
   return aGltf[sp];
 }
-async function spawnAnimal(sp, cell) {
+async function spawnAnimal(sp, cell, scaleMul = 1) {
   const def = ANIMAL_DEFS[sp]; if (!def) return null;
   const g = await loadGlbA(sp); if (!g) return null;
   const obj = SkeletonUtils.clone(g.scene);
   obj.traverse((x) => { if (x.isMesh) x.frustumCulled = false; });
   const bb = new THREE.Box3().setFromObject(obj); const size = bb.getSize(new THREE.Vector3());
-  obj.scale.setScalar(def[0] / (size.y || 1));
+  const baseScale = def[0] / (size.y || 1);
+  obj.scale.setScalar(baseScale * scaleMul);
   const bb2 = new THREE.Box3().setFromObject(obj); obj.position.y -= bb2.min.y;
   const wrap = new THREE.Group(); wrap.add(obj); scene.add(wrap);
   const mixer = new THREE.AnimationMixer(obj); const clips = {};
   for (const c of g.animations) clips[c.name.split('|').pop()] = mixer.clipAction(c);
-  const a = { species: sp, size: def[1], name: def[2], cell, dir: dirs[cell].clone(), obj: wrap, mixer, clips, cur: null, follow: false, home: cell, wanderDir: null, wanderT: 2 + Math.random() * 4, swim: def[1] === 'fish' };
+  const a = { species: sp, size: def[1], name: def[2], cell, dir: dirs[cell].clone(), obj: wrap, inner: obj, baseScale, scaleMul, mixer, clips, cur: null, follow: false, home: cell, wanderDir: null, wanderT: 2 + Math.random() * 4, swim: def[1] === 'fish', petT: 0, petCd: 0 };
   playAnim(a, 'Idle'); animals.push(a); placeAnimal(a, 0);
   return a;
 }
@@ -544,9 +546,15 @@ function placeAnimal(a, dt) {
   const x = new THREE.Vector3().crossVectors(a.dir, z).normalize(); const z2 = new THREE.Vector3().crossVectors(x, a.dir).normalize();
   a.obj.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, a.dir, z2));
 }
+function heartBurst(a, n = 8) {
+  const p = a.dir.clone().multiplyScalar(R + qheight(a.cell) + 2.5);
+  for (let i = 0; i < n; i++) emit(p, a.dir.clone().multiplyScalar(2.5).add(new THREE.Vector3().randomDirection().multiplyScalar(1.6)), [1, .42, .62], 1.3);
+}
 function updateAnimals(dt) {
   for (const a of animals) {
     a.mixer.update(dt);
+    if (a.scaleMul < 1) { a.scaleMul = Math.min(1, a.scaleMul + dt / 120); a.inner.scale.setScalar(a.baseScale * a.scaleMul); }
+    if (a.petCd > 0) a.petCd -= dt;
     let moving = false;
     if (a.follow) {
       const ang = a.dir.angleTo(sDir);
@@ -554,6 +562,17 @@ function updateAnimals(dt) {
         const axis = new THREE.Vector3().crossVectors(a.dir, sDir);
         if (axis.lengthSq() > 1e-6) { axis.normalize(); a.moveVec = sDir.clone().addScaledVector(a.dir, -sDir.dot(a.dir)).normalize(); a.dir.applyAxisAngle(axis, Math.min(ang, .55 * dt)); }
         moving = true;
+      }
+      if (ang <= .3) {
+        for (const q of Q) {
+          if (water[q.cell] || !q.cells.includes(a.cell)) continue;
+          if (!(q.lifeAvg > .3 || q.done)) continue;
+          if ((BIOME_ANIMALS[biomeOf(q.cell)] || []).includes(a.species)) {
+            a.follow = false; a.home = a.cell; heartBurst(a, 12);
+            say('🐾 ' + a.name + '(이)가 ' + q.name + '에 정착했어요!', 2.5); blip();
+            break;
+          }
+        }
       }
     } else {
       a.wanderT -= dt;
@@ -577,6 +596,14 @@ function updateAnimals(dt) {
     placeAnimal(a, dt);
     if (!a.swim) playAnim(a, moving ? (a.follow ? 'Gallop' : 'Walk') : (Math.random() < .002 ? 'Eating' : 'Idle'));
     else playAnim(a, moving ? 'Swim_Fast' : 'Swim');
+    if (!a.swim && !a.follow && Math.abs(speed) < .15 && 1 - a.dir.dot(sDir) < .0008) {
+      a.petT += dt;
+      if (a.petT > 2 && a.petCd <= 0) {
+        a.petCd = 30; a.petT = 0; heartBurst(a);
+        playAnim(a, a.clips.Jump ? 'Jump' : 'Idle');
+        say('💗 ' + a.name + '(이)가 쓰다듬어줘서 좋아해요!', 2);
+      }
+    } else a.petT = 0;
   }
 }
 function nearestPickup() {
@@ -720,6 +747,26 @@ function updateEco(dt) {
       questBurst(q, { n: 70, col: [.5, .95, .5] });
       const nd = Q.filter((z) => z.done).length;
       if (nd === 12 && !finished) { finished = true; startEnding(); }
+    }
+  }
+  // settled pairs in thriving zones occasionally raise a baby
+  breedT += dt;
+  if (breedT > 45) {
+    breedT = 0;
+    if (animals.length < 26) {
+      for (const q of Q) {
+        if (water[q.cell] || !(q.done || q.lifeAvg > .5)) continue;
+        const zb = biomeOf(q.cell);
+        const here = animals.filter((a) => !a.swim && q.cells.includes(a.cell));
+        for (const sp of BIOME_ANIMALS[zb] || []) {
+          const same = here.filter((a) => a.species === sp);
+          if (same.length >= 2 && here.length < 4 && Math.random() < .5) {
+            const c = same[0].cell;
+            spawnAnimal(sp, c, .5).then((b) => { if (b) { heartBurst(b, 10); say('🐣 아기 ' + b.name + '(이)가 태어났어요!', 2.5); } });
+            return;
+          }
+        }
+      }
     }
   }
 }
