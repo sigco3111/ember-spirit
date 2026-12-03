@@ -24,6 +24,9 @@ sigco3111 game-asset-catalog 미러를 통해 수집했습니다.
 
 | 에셋 | 라이선스 | 출처 |
 | --- | --- | --- |
+| Quaternius Animated Wizard (models/wizard.glb) | CC0 | https://poly.pizza/m/kttbFvCl2C |
+| Quaternius Ultimate Animated Animal Pack (models/animals/*.glb: horse, deer, cow, alpaca, stag, bull, fox, husky, wolf) | CC0 | https://poly.pizza/bundle/Ultimate-Animated-Animal-Pack-ILAPXeUYiS |
+| Quaternius Animated Fish Pack (models/animals/shark.glb, clownfish.glb) | CC0 | https://poly.pizza/bundle/Animated-Fish-Bundle-44zhHN1UbT |
 | Noto Sans KR (서브셋, fonts/NotoSansKR-sub.woff) | SIL Open Font License 1.1 (fonts/OFL.txt 동봉) | https://fonts.google.com/noto/specimen/Noto+Sans+KR |
 
 ## 참고한 프로젝트
