@@ -194,9 +194,9 @@ const atmo2 = new THREE.Mesh(new THREE.SphereGeometry(R + 2.4, 48, 32), new THRE
   vertexShader: 'varying vec3 vn; varying vec3 vv; void main(){ vn = normalize(normalMatrix*normal); vec4 mv = modelViewMatrix*vec4(position,1.0); vv = normalize(-mv.xyz); gl_Position = projectionMatrix*mv; }',
   fragmentShader: 'varying vec3 vn; varying vec3 vv; void main(){ float f = pow(1.-clamp(dot(vn, vv),0.,1.), 4.); gl_FragColor = vec4(vec3(.5,.7,1.)*f*.18, f*.2); }' }));
 scene.add(atmo2);
-const auroraMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false, uniforms: { t: { value: 0 } },
+const auroraMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false, uniforms: { t: { value: 0 }, k: { value: 1 } },
   vertexShader: 'varying vec2 vu; void main(){ vu = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
-  fragmentShader: 'varying vec2 vu; uniform float t; void main(){ float a = smoothstep(0.,.25,vu.y)*(1.-smoothstep(.55,1.,vu.y)); float r = .55+.45*sin(vu.x*38.+t*.0016+sin(vu.x*9.+t*.0007)*2.); vec3 c = mix(vec3(.2,1.,.7), vec3(.6,.3,1.), vu.y); gl_FragColor = vec4(c*a*r*.55, a*r); }' });
+  fragmentShader: 'varying vec2 vu; uniform float t; uniform float k; void main(){ float a = smoothstep(0.,.25,vu.y)*(1.-smoothstep(.55,1.,vu.y)); float r = .55+.45*sin(vu.x*38.+t*.0016+sin(vu.x*9.+t*.0007)*2.); vec3 c = mix(vec3(.2,1.,.7), vec3(.6,.3,1.), vu.y); gl_FragColor = vec4(c*a*r*.55*k, a*r*min(1.,k)); }' });
 for (let k = 0; k < 3; k++) { const g = new THREE.PlaneGeometry(1, 1, 64, 1); const p = g.attributes.position; const r0 = R + 10 + k * 3, lat = 1.05 + k * .06;
   for (let i = 0; i <= 64; i++) for (let j = 0; j < 2; j++) { const idx = j * 65 + i; const ang = (i / 64) * Math.PI * 1.5 + k; const rr = r0 + j * 20; const lt = lat + Math.sin(i * .4 + k) * .05; p.setXYZ(idx, Math.cos(ang) * Math.sin(lt) * rr, Math.cos(lt) * rr, Math.sin(ang) * Math.sin(lt) * rr); }
   }
@@ -447,12 +447,23 @@ function showEndCard() {
   $('endcard').style.display = 'flex';
 }
 $('ecKeep').onclick = () => { $('endcard').style.display = 'none'; };
-$('ecNew').onclick = () => { localStorage.removeItem(RUN_KEY); location.search = daily ? '' : location.search; if (!daily) location.reload(); };
+const newPlanet = () => { try { localStorage.removeItem(RUN_KEY); } catch (e) {} location.href = location.pathname; };
+$('ecNew').onclick = newPlanet;
+$('newbtn').onclick = () => { saveRun(); location.reload(); };
+let healT = 0, healFlowers = 0;
 function updateEnding(dt) {
   if (!ending) return;
   ending.t += dt; glow = Math.min(1, glow + dt / 4);
+  auroraMat.uniforms.k.value = 1 + glow * .5 + Math.min(.8, healFlowers / 60);
   if (ending.t < 8 && Math.random() < .6) { const d = new THREE.Vector3().randomDirection(); emit(d.clone().multiplyScalar(R + 4 + Math.random() * 6), d.clone().multiplyScalar(1.5 + Math.random() * 1.5), [1, .85 + Math.random() * .1, .6], 2.6); }
   if (ending.t > 4 && !ending.card) { ending.card = true; showEndCard(); }
+  // healing mode: slow, gentle changes while the player wanders. fireflies drift over grown plants, new flowers open now and then
+  if (plants.length && Math.random() < dt * 2.2) { const p = plants[(Math.random() * plants.length) | 0]; if (p.stage === 2) emit(dirs[p.cell].clone().multiplyScalar(R + qheight(p.cell) + 1.5 + Math.random() * 2), new THREE.Vector3().randomDirection().multiplyScalar(.6), [1, .95, .55], 3.2); }
+  healT += dt;
+  if (healT > 14 && healFlowers < 80) {
+    healT = 0;
+    for (let k = 0; k < 12; k++) { const c = (Math.random() * N) | 0; if (water[c] || pond[c] || plantAt.has(c) || biomeOf(c) === 'ocean') continue; healFlowers++; place(Math.random() < .5 ? 'flower_redA' : 'flower_yellowA', c, .9 + Math.random() * .5, Math.random() * 6); break; }
+  }
 }
 const BONUS_TXT = { fast: '해금 후 90초 안에', clean: '나무를 태우지 않고', frugal: '불씨를 아껴서' };
 // per-errand themed effects: w = while progressing (rate particles/sec), d = completion burst
@@ -931,7 +942,7 @@ function updateEco(dt) {
   }
   // wild visitors: a native animal is drawn to a cluster of grown plants that has no animal nearby
   arriveT += dt;
-  if (arriveT > 20 && started && !finished) {
+  if (arriveT > 20 && started) {
     arriveT = 0;
     if (animals.length < 30) {
       const cands = [];
@@ -1123,7 +1134,7 @@ function frame(now) {
 }
 requestAnimationFrame(frame);
 let titleOn = true;
-function begin() { if (!titleOn || !window.__ready) return; titleOn = false; $('title').style.display = 'none'; $('press').style.display = 'none'; document.querySelectorAll('#dbtn').forEach((b) => (b.style.display = 'none')); started = true; say(runSaveRestored ? '저장된 진행을 이어서 플레이합니다 🌱' : '메마른 행성… 물가에서 💧를 푸고, 초록이 남은 곳에서 🌰를 얻어 옮기세요. 떠 있는 ❗는 복원할 지역, 🐾는 동물이 필요한 지역 표시예요', 8); initAudio(); }
+function begin() { if (!titleOn || !window.__ready) return; titleOn = false; $('newbtn').style.display = 'block'; $('title').style.display = 'none'; $('press').style.display = 'none'; document.querySelectorAll('#dbtn').forEach((b) => (b.style.display = 'none')); started = true; say(runSaveRestored ? '저장된 진행을 이어서 플레이합니다 🌱' : '메마른 행성… 물가에서 💧를 푸고, 초록이 남은 곳에서 🌰를 얻어 옮기세요. 떠 있는 ❗는 복원할 지역, 🐾는 동물이 필요한 지역 표시예요', 8); initAudio(); }
 addEventListener('keydown', (e) => { if (titleOn && !e.metaKey && !e.ctrlKey) begin(); });
 $('title').addEventListener('pointerdown', begin);
 $('press').textContent = '불러오는 중…';
@@ -1171,4 +1182,4 @@ function showSummary() {
   render(); document.body.appendChild(box);
 }
 // title: show active meta
-(() => { $('meta').innerHTML = `12개 지역에 식물을 되살리고 동물을 정착시켜 행성을 되살리세요${daily ? '<br>오늘의 행성 (모두 같은 지형)' : ''}`; const d = document.createElement('button'); d.id = 'dbtn'; d.style.cssText = 'position:static;transform:none;margin-top:12px;font-size:12px;padding:6px 14px;border-radius:16px;border:1px solid #ffffff55;background:#ffffff1a;color:#fff;font-family:inherit'; d.textContent = daily ? '무작위 행성으로' : '오늘의 행성으로'; d.onclick = (e) => { e.stopPropagation(); location.search = daily ? '' : '?daily=1'; }; $('title').appendChild(d); if (runSave) { const rb = document.createElement('button'); rb.id = 'dbtn'; rb.style.cssText = d.style.cssText; rb.textContent = '처음부터 (저장 삭제)'; rb.onclick = (e) => { e.stopPropagation(); localStorage.removeItem(RUN_KEY); location.search = location.search; }; $('title').appendChild(rb); } const isTouch = 'ontouchstart' in window; $('keys').style.display = isTouch ? 'none' : 'flex'; if (!isTouch) $('press').style.bottom = '12vh'; })();
+(() => { $('meta').innerHTML = `12개 지역에 식물을 되살리고 동물을 정착시켜 행성을 되살리세요${daily ? '<br>오늘의 행성 (모두 같은 지형)' : ''}`; const mk = (txt, fn) => { const x = document.createElement('button'); x.id = 'dbtn'; x.style.cssText = 'position:static;transform:none;margin-top:12px;font-size:12px;padding:6px 14px;border-radius:16px;border:1px solid #ffffff55;background:#ffffff1a;color:#fff;font-family:inherit'; x.textContent = txt; x.addEventListener('pointerdown', (e) => e.stopPropagation()); x.onclick = (e) => { e.stopPropagation(); fn(); }; $('title').appendChild(x); }; mk('🌍 새 행성 (무작위)', () => { location.href = location.pathname; }); if (!daily) mk('📅 오늘의 행성', () => { location.search = '?daily=1'; }); if (runSave) mk('처음부터 (저장 삭제)', () => { localStorage.removeItem(RUN_KEY); location.reload(); }); const isTouch = 'ontouchstart' in window; $('keys').style.display = isTouch ? 'none' : 'flex'; if (!isTouch) $('press').style.bottom = '12vh'; })();
