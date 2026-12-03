@@ -207,9 +207,10 @@ const Q = [
 ];
 const perm = ico.map((_, i) => i); if (hasMod('shuffle')) for (let i = 11; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [perm[i], perm[j]] = [perm[j], perm[i]]; }
 const BONUS = ['fast', 'clean', 'frugal'];
-Q.forEach((q, i) => { q.dir = ico[perm[i]]; q.bonus = BONUS[Math.floor(rnd() * 3)]; q.bonusOk = false; q.cell = nearest(q.dir); q.prog = 0; q.done = false; q.cells = []; });
+Q.forEach((q, i) => { q.dir = ico[perm[i]]; q.bonus = BONUS[Math.floor(rnd() * 3)]; q.bonusOk = false; q.cell = nearest(q.dir); q.prog = 0; q.done = false; q.locked = false; q.cells = []; });
 function cellsNear(c, depth) { const seen = new Set([c]); let f = [c]; for (let d = 0; d < depth; d++) { const nf = []; for (const x of f) for (const n of nbr[x]) if (!seen.has(n)) { seen.add(n); nf.push(n); } f = nf; } return [...seen]; }
 Q.forEach((q) => { q.cells = cellsNear(q.cell, 5); });
+setTimeout(() => Q.forEach((q) => { q.name = BIOME_KO[biomeOf(q.cell)] + ' 지역'; }), 0);
 const reserved = new Set(Q.flatMap((q) => cellsNear(q.cell, 7)));
 // initial conditions
 Q.forEach((q) => {
@@ -226,28 +227,20 @@ const villagers = [];
 const TREES = ['tree_default', 'tree_oak', 'tree_fat', 'tree_pineTallA', 'tree_pineRoundA'];
 const DECO = ['rock_largeA', 'rock_tallA', 'rock_smallA', 'mushroom_redGroup', 'stump_round', 'plant_bush', 'flower_redA', 'flower_yellowA'];
 async function populate() {
+  // zone lamps
   for (const q of Q) {
-    const g = await place(q.model, q.cell, q.id === 8 ? 5 : 7, rnd() * 6, 0); q.obj = g; if (g) g.userData.baseScale = q.id === 8 ? 5 : 7;
-    for (let k = 0; k < 2; k++) {
-      const vc = nbr[q.cell][k]; const cell = cellsNear(q.cell, 4)[14 + k * 12];
-      const v = await place('character-' + (rnd() < .5 ? 'female' : 'male') + '-' + 'abcdef'[Math.floor(rnd() * 6)], cell, 8.5, rnd() * 6);
-      if (v) { v.userData.bob = rnd() * 6; villagers.push(v); }
-    }
     q.lamp = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTex('!'), depthTest: true, depthWrite: false, transparent: true }));
     q.lamp.scale.set(4.6, 4.6, 1); q.lamp.position.copy(q.dir).multiplyScalar(R + 9); q.lamp.renderOrder = 10; scene.add(q.lamp);
   }
-  for (let i = 0; i < N; i += 2) {
-    if (reserved.has(i) || water[i]) continue;
-    const lat = Math.abs(dirs[i].y), h = heights[i], mo = M[i], cl = clim[i];
-    const dry = 1 - ss(16, 34, mo + cl * 26), cold = ss(.58, .8, lat + Math.max(0, h) * .035), wet = ss(36, 52, mo + cl * 18);
-    let name, isTree = false, dens = .07, sc = 3, fl = 0;
-    if (cold > .5 || h > 4.6) { dens = .1; if (rnd() < .55) { name = rnd() < .7 ? 'tree_pineTallA' : 'tree_pineRoundA'; isTree = true; sc = 3.4; } else name = rnd() < .5 ? 'rock_smallA' : 'rock_tallA'; }
-    else if (dry > .55 && h < 2.4) { dens = .055; if (rnd() < .5) { name = 'cactus'; sc = 2.6; fl = 20; } else name = rnd() < .6 ? 'rock_tallA' : 'rockLarge'; }
-    else if (wet > .5 && h < 1.8) { dens = .12; if (rnd() < .6) { name = rnd() < .5 ? 'tree_fat' : 'treeHigh'; isTree = true; sc = 3.4; } else { name = rnd() < .5 ? 'plant_bush' : 'mushroom_redGroup'; fl = 40; } }
-    else { isTree = rnd() < .55; name = isTree ? TREES[Math.floor(rnd() * TREES.length)] : DECO[Math.floor(rnd() * DECO.length)]; sc = isTree ? 3.4 : 3; if (!isTree && (name.startsWith('plant') || name.startsWith('flower'))) fl = 40; }
-    if (rnd() > dens) continue;
-    const o = name === 'cactus' ? placeCactus(i, sc, rnd() * 6) : await place(name, i, sc, rnd() * 6);
-    if (o) { props.push({ obj: o, cell: i, tree: isTree }); if (isTree) fuel[i] = 100; else if (fl) fuel[i] = fl; }
+  // remnant groves: 3 surviving pockets of life (seed sources), away from zone sites
+  const gdirs = [0, 3, 7].map((i) => ico[i].clone().add(ico[(i + 1) % 12]).normalize());
+  for (const gd of gdirs) {
+    let gc = nearest(gd), tries = 0;
+    while (reserved.has(gc) && tries++ < 5) gc = nbr[gc][0];
+    const biome = biomeOf(gc);
+    for (const c of cellsNear(gc, 3)) life[c] = 1;
+    const spots = cellsNear(gc, 3).filter((c) => !water[c] && !plantAt.has(c) && !reserved.has(c)).slice(0, 6);
+    for (const c of spots) { const p = await spawnPlant(c, biome, 2); if (p) { growVisual(p); M[c] = 70; } }
   }
 }
 function labelTex(txt) { const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'); x.fillStyle = '#e8741f'; x.strokeStyle = '#ffe6b0'; x.lineWidth = 8; x.beginPath(); x.arc(64, 64, 52, 0, 7); x.stroke(); x.fill(); x.fillStyle = '#fff2d0'; x.font = 'bold 84px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(txt, 64, 70); return new THREE.CanvasTexture(c); }
@@ -290,14 +283,14 @@ const tmpC = new THREE.Color();
 
 // ---------- input
 const keys = {}; addEventListener('keydown', (e) => { keys[e.code] = true; if (e.code === 'KeyM') toggleMute(); if (e.code === 'Space') e.preventDefault(); }); addEventListener('keyup', (e) => { keys[e.code] = false; });
-const touch = { x: 0, y: 0, H: false, C: false, W: false };
+const touch = { x: 0, y: 0, A: false };
 if ('ontouchstart' in window || navigator.maxTouchPoints > 0) $('touch').style.display = 'block';
 const joy = $('joy'), knob = joy.firstElementChild; let joyId = null;
 joy.addEventListener('pointerdown', (e) => { joyId = e.pointerId; joy.setPointerCapture(e.pointerId); mv(e); });
 joy.addEventListener('pointermove', (e) => { if (e.pointerId === joyId) mv(e); });
 joy.addEventListener('pointerup', () => { joyId = null; touch.x = touch.y = 0; knob.style.left = knob.style.top = '40px'; });
 function mv(e) { orbit.on = false; const r = joy.getBoundingClientRect(); let x = (e.clientX - r.left - 60) / 50, y = (e.clientY - r.top - 60) / 50; const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; } touch.x = x; touch.y = -y; knob.style.left = 40 + x * 40 + 'px'; knob.style.top = 40 + y * 40 + 'px'; }
-[['bH', 'H'], ['bC', 'C'], ['bW', 'W']].forEach(([id, k]) => { const b = $(id); b.addEventListener('pointerdown', () => { touch[k] = true; }); ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => b.addEventListener(ev, () => { touch[k] = false; })); });
+{ const b = $('bA'); b.addEventListener('pointerdown', () => { touch.A = true; }); ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => b.addEventListener(ev, () => { touch.A = false; })); }
 
 // ---------- free orbit camera: drag to rotate the planet view, wheel/pinch to zoom, movement keys / button / joystick returns to spirit-follow
 const orbit = { on: false, yaw: 0, pitch: .5, dist: R + 70 };
@@ -385,41 +378,180 @@ function sim(dt) {
 const burned = new Uint8Array(N);
 function burnedOut(i) { burned[i] = 1; for (const p of props) if (p.cell === i) p.obj.traverse((m) => { if (m.isMesh) { m.material.color.set(0x1d1613); } }); }
 
-function updateQuests(dt) {
-  let doneN = 0;
-  for (const q of Q) {
-    if (q.done) { doneN++; continue; }
-    const locked = q.req.some((r) => !Q[r - 1].done);
-    let ah = 0, am = 0, aw = 0; for (const c of q.cells) { ah += H[c]; am += M[c]; aw += W[c]; } const n = q.cells.length; ah /= n; am /= n; aw /= n;
-    q.cur = { h: ah, m: am, w: aw };
-    q.locked = locked;
-    if (locked) { q.prog = 0; continue; }
-    if (q.t0 === undefined) { q.t0 = clock; q.b0 = treesBurned; q.e0 = energySpent; }
-    const ok = ah >= q.h[0] && ah <= q.h[1] && am >= q.m[0] && am <= q.m[1] && aw >= q.w[0] && aw <= q.w[1] && !(q.safe && q.cells.some((c) => burn[c] > 0));
-    q.prog = ok ? q.prog + dt : Math.max(0, q.prog - dt * (hasMod('forget') ? 1.8 : .6));
-    const fx = QFX[q.id];
-    if (ok && fx && Math.random() < fx.w.rate * dt) { const c0 = q.cells[(Math.random() * q.cells.length) | 0]; const p = dirs[c0].clone().multiplyScalar(R + qheight(c0) + 1.5); const v = fx.w.fall ? dirs[c0].clone().multiplyScalar(-fx.w.sp) : fx.w.wind ? windDir.clone().multiplyScalar(fx.w.sp).add(new THREE.Vector3().randomDirection()) : dirs[c0].clone().multiplyScalar(fx.w.sp).add(new THREE.Vector3().randomDirection().multiplyScalar(.6)); emit(p, v, fx.w.col, fx.w.life); }
-    if (q.prog >= q.hold) { q.done = true; doneN++;
-      q.bonusOk = q.bonus === 'fast' ? clock - q.t0 < 90 : q.bonus === 'clean' ? treesBurned - q.b0 === 0 : energySpent - q.e0 < 30;
-      if (q.bonusOk) setTimeout(() => say(`★ 숨은 조건 달성: ${BONUS_TXT[q.bonus]}`, 2.5), 1200); say(`❤ ${q.name} 완료!`, 3.5); blip(); if (fx) questBurst(q, fx.d); if (fx && fx.grow && q.obj) q.growK = 0; const nx = Q.filter((z) => !z.done && z.req.includes(q.id)); if (nx.length) setTimeout(() => say(`새 심부름: ${nx.map((z) => z.name).join(', ')}`, 3), 2200); }
+// ---------- eco restoration: carry loop, moisture, plants, life
+const life = new Float32Array(N);          // 0 dead .. 1.2 lush (drives color)
+const pond = new Uint8Array(N);            // player-made ponds (water source)
+const pondProg = new Map();                // cell -> pours so far
+const pondObjs = [];
+const plants = [];                         // {cell, biome, stage 0|1|2, obj, t, healthy, seedT}
+const plantAt = new Map();
+const carry = [];                          // max 3: {type:'water'|'seed'|'plant', biome}
+let prevA = false, lastEco = 0, lifeT = 0;
+const BIOME_KO = { grass: '초원', jungle: '정글', snow: '설원', desert: '사막', rock: '바위' };
+const SPECIES = {
+  grass: [['tree_default', 3.2], ['tree_oak', 3.2], ['flower_redA', 2.4], ['plant_bush', 2.6], ['flower_yellowA', 2.4]],
+  jungle: [['tree_fat', 3.4], ['treeHigh', 3.4], ['plant_bush', 2.6], ['mushroom_redGroup', 2.4]],
+  snow: [['tree_pineTallA', 3.2], ['tree_pineRoundA', 3.2], ['tree_pineSmallA', 2.4]],
+  desert: [['cactus', 2.6]],
+  rock: [['mushroom_redGroup', 2.4], ['stump_round', 2.4]],
+};
+function biomeOf(i) {
+  const lat = Math.abs(dirs[i].y), h = heights[i], cl = clim[i];
+  if (lat + Math.max(0, h) * .035 > .6) return 'snow';
+  if (h > 2.6) return 'rock';
+  if (cl > .22) return 'jungle';
+  if (cl < -.22) return 'desert';
+  return 'grass';
+}
+async function spawnPlant(cell, biome, stage) {
+  if (plantAt.has(cell)) return null;
+  const sp = SPECIES[biome][Math.floor(rnd() * SPECIES[biome].length)];
+  const obj = sp[0] === 'cactus' ? placeCactus(cell, sp[1] * .2, rnd() * 6) : await place(sp[0], cell, sp[1] * .2, rnd() * 6);
+  if (!obj) return null;
+  const p = { cell, biome, stage, obj, t: 0, healthy: biomeOf(cell) === biome, pickT: stage === 2 ? 6 : 1e9, spreadT: 20, base: sp[1], species: sp[0] };
+  plantAt.set(cell, p); plants.push(p);
+  return p;
+}
+function growVisual(p) {
+  const k = [.2, .55, 1][p.stage] * p.base;
+  if (p.species === 'cactus') { p.obj.scale.setScalar(k); }
+  else p.obj.children[0].scale.setScalar(k);
+  const d = dirs[p.cell];
+  for (let i = 0; i < 10; i++) emit(d.clone().multiplyScalar(R + qheight(p.cell) + 1.5), d.clone().multiplyScalar(2.5).add(new THREE.Vector3().randomDirection().multiplyScalar(1.5)), p.healthy ? [.45, .9, .4] : [.8, .7, .4], 1.0);
+}
+function nearestPickup() {
+  const ring = cellsNear(sCell, 2);
+  let y = null, m = null, w = false, yd = 1e9, md = 1e9;
+  for (const p of plants) {
+    const d = 1 - dirs[p.cell].dot(sDir);
+    if (d > .0006) continue;
+    if (p.stage < 2 && d < yd) { yd = d; y = p; }
+    else if (p.stage === 2 && p.pickT <= 0 && d < md) { md = d; m = p; }
   }
-  if (doneN === 12 && !finished) { finished = true; setTimeout(showSummary, 2500); }
+  for (const c of ring) if (water[c] || pond[c]) { w = true; break; }
+  if (y) return { kind: 'plant', p: y, label: '🌱 어린 ' + BIOME_KO[y.biome] + ' 식물 들기' };
+  if (m) return { kind: 'seed', p: m, label: '🌰 씨앗 채집 (' + BIOME_KO[m.biome] + ')' };
+  if (w) return { kind: 'water', label: '💧 물 퍼기' };
+  return null;
+}
+function doAction() {
+  const pk = nearestPickup();
+  if (pk && carry.length < 3) { pickupItem(pk); return; }
+  if (carry.length) { placeItem(); return; }
+  say('가져갈 게 없어요. 물가·식물·씨앗 근처로 가 보세요', 2.5); return;
+}
+function pickupItem(pk) {
+  if (pk.kind === 'water') {
+    carry.push({ type: 'water' }); say('💧 물을 담았어요 (' + carry.length + '/3)', 1.6);
+    emit(spirit.position, sDir.clone().multiplyScalar(3), [.4, .75, 1], .8);
+  } else if (pk.kind === 'seed') {
+    carry.push({ type: 'seed', biome: pk.p.biome }); pk.p.pickT = 22; say('🌰 씨앗을 채집했어요 (' + carry.length + '/3)', 1.6);
+  } else {
+    const p = pk.p; carry.push({ type: 'plant', biome: p.biome });
+    plantAt.delete(p.cell); plants.splice(plants.indexOf(p), 1); scene.remove(p.obj);
+    say('🌱 식물을 들었어요 (' + carry.length + '/3)', 1.6);
+  }
+}
+function placeItem() {
+  // context choice: dry soil -> water first; moist -> seed/plant first
+  let idx = -1;
+  if (M[sCell] < 35 && !water[sCell] && !pond[sCell]) idx = carry.findIndex((c) => c.type === 'water');
+  if (idx < 0) idx = carry.findIndex((c) => c.type !== 'water');
+  if (idx < 0) idx = 0;
+  const it = carry.splice(idx, 1)[0];
+  if (it.type === 'water') {
+    for (const c of cellsNear(sCell, 2)) M[c] = Math.min(90, M[c] + 55);
+    M[sCell] = 90;
+    for (let k = 0; k < 14; k++) emit(dirs[sCell].clone().multiplyScalar(R + qheight(sCell) + 2), dirs[sCell].clone().multiplyScalar(3).add(new THREE.Vector3().randomDirection().multiplyScalar(2)), [.45, .8, 1], .9);
+    if (!water[sCell] && !pond[sCell] && heights[sCell] < .9) {
+      const n = (pondProg.get(sCell) || 0) + 1; pondProg.set(sCell, n);
+      if (n >= 4) {
+        pond[sCell] = 1; M[sCell] = 90;
+        const d = dirs[sCell];
+        const disc = new THREE.Mesh(new THREE.CircleGeometry(2.1, 24), new THREE.MeshPhongMaterial({ color: 0x4fc3e8, transparent: true, opacity: .85, shininess: 200, specular: 0x4a5a66 }));
+        disc.position.copy(d).multiplyScalar(R + qheight(sCell) + .18); disc.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), d);
+        scene.add(disc); pondObjs.push(disc); say('⛲ 연못이 생겼어요!', 2.5);
+      } else say('💧 흠뻑 젖었어요 (' + n + '/4 → 연못)', 1.8);
+    } else say('💧 땅이 촉촉해졌어요', 1.6);
+    return;
+  }
+  // planting
+  if (water[sCell] || pond[sCell]) { carry.unshift(it); say('물 위엔 못 심어요', 1.8); return; }
+  if (plantAt.has(sCell)) { carry.unshift(it); say('여긴 이미 심어져 있어요', 1.8); return; }
+  if (M[sCell] < 35) { carry.unshift(it); say('먼저 물을 뿌려 흙을 적셔 주세요', 2); return; }
+  const stage = it.type === 'plant' ? 1 : 0;
+  spawnPlant(sCell, it.biome, stage).then((p) => { if (p) { growVisual(p); if (!p.healthy) say('🥀 이 바이옴엔 맞지 않아 시들어요 (다시 들어 옮길 수 있어요)', 2.6); else say('🌱 ' + BIOME_KO[it.biome] + ' 씨앗을 심었어요', 1.6); } });
+}
+function updateEco(dt) {
+  // moisture relaxes toward dry baseline (except open water / ponds)
+  for (let i = 0; i < N; i++) { if (water[i] || pond[i]) continue; const base = 12 + clim[i] * 8; M[i] += (base - M[i]) * .004; }
+  // growth + spread
+  for (const p of plants) {
+    p.t += dt;
+    if (p.healthy && M[p.cell] > 30) {
+      if (p.stage < 2 && p.t > (p.stage ? 16 : 11)) { p.stage++; p.t = 0; growVisual(p); if (p.stage === 2) p.pickT = 6; }
+    }
+    if (p.stage === 2) {
+      if (p.pickT > 0) p.pickT -= dt;
+      if (p.healthy) {
+        p.spreadT -= dt;
+        if (p.spreadT <= 0) {
+          p.spreadT = 25;
+          const opts = cellsNear(p.cell, 2).filter((c) => !water[c] && !pond[c] && !plantAt.has(c) && M[c] > 35);
+          if (opts.length) spawnPlant(opts[(Math.random() * opts.length) | 0], p.biome, 0).then((q) => q && growVisual(q));
+        }
+      }
+    }
+  }
+  // life field from moisture + plants
+  lifeT += dt;
+  if (lifeT > .3) {
+    lifeT = 0;
+    for (let i = 0; i < N; i++) life[i] = water[i] ? 1 : M[i] > 45 ? .32 : M[i] > 30 ? .16 : 0;
+    for (const p of plants) {
+      if (!p.healthy) { life[p.cell] += .18; continue; }
+      const w = [.25, .5, .8][p.stage];
+      life[p.cell] += w;
+      for (const n of nbr[p.cell]) life[n] += w * .45;
+    }
+    for (let i = 0; i < N; i++) life[i] = Math.min(1.2, life[i]);
+  }
+  // zones
+  for (const q of Q) {
+    if (q.done) continue;
+    let m2 = 0, lf = 0, n2 = 0;
+    for (const c of q.cells) { lf += Math.min(1, life[c]); n2++; const p = plantAt.get(c); if (p && p.stage === 2 && p.healthy) m2++; }
+    q.lifeAvg = lf / n2;
+    if (m2 >= 4 && q.lifeAvg > .5) {
+      q.done = true; say(`🌸 ${q.name} 복원!`, 3); blip();
+      questBurst(q, { n: 70, col: [.5, .95, .5] });
+      const nd = Q.filter((z) => z.done).length;
+      if (nd === 12 && !finished) { finished = true; setTimeout(() => { say('🌏 행성이 다시 살아났어요!', 8); for (const z of Q) questBurst(z, { n: 60, col: [1, .8, .4] }); }, 2000); }
+    }
+  }
 }
 function renderHud() {
   const nd = Q.filter((q) => q.done).length;
   $('hearts').innerHTML = Q.map((q) => `<span class="h ${q.done ? 'on' : ''}">♥</span>`).join('') + ` <small style="opacity:.8;letter-spacing:0">${nd}/12</small>`;
   const lst = $('list');
-  if (lst.style.display === 'block') lst.innerHTML = Q.map((q) => `<div class="${q.done ? 'done' : q.locked ? 'lock' : 'on'}">${q.id}. ${q.name} ${q.done ? '✔' : q.locked ? '🔒' : Math.floor((q.prog / q.hold) * 100) + '%'}</div>`).join('');
-  let t = nearQ; if (!t || t.done) t = Q.find((q) => !q.done && !q.locked) || null;
+  if (lst.style.display === 'block') lst.innerHTML = Q.map((q) => `<div class="${q.done ? 'done' : 'on'}">${q.id}. ${q.name} ${q.done ? '✔' : Math.round((q.lifeAvg || 0) * 100) + '%'}</div>`).join('');
   const card = $('card');
-  if (!t) { card.style.display = 'none'; return; }
+  let hint;
+  if (carry.length) {
+    const it = carry[0];
+    hint = it.type === 'water' ? '스페이스: 물 뿌리기 · 같은 곳에 4번 = 연못' : M[sCell] < 35 ? '촉촉한 흙을 찾거나 물을 먼저 뿌리세요' : biomeOf(sCell) === it.biome ? '스페이스: 여기에 심기 (딱 맞는 바이옴!)' : '스페이스: 여기에 심기 (' + BIOME_KO[it.biome] + ' 식물 — 바이옴이 다르면 시들어요)';
+  } else {
+    const pk = started ? nearestPickup() : null;
+    hint = pk ? '스페이스: ' + pk.label : '물가에서 물, 다 자란 식물에서 씨앗을 얻으세요';
+  }
   card.style.display = 'block';
-  card.innerHTML = `<b>${t.id}. ${t.name}</b>${t.locked ? ' 🔒' : ''}<div class="pb"><i style="width:${Math.min(100, (t.prog / t.hold) * 100)}%"></i></div><small>${t.locked ? '먼저 ' + t.req.filter((r) => !Q[r - 1].done).map((r) => Q[r - 1].name).join(', ') + ' 해결' : t.tip}</small><small>★ 숨은 조건: ${BONUS_TXT[t.bonus]}</small>`;
+  card.innerHTML = `<b>🌱 생태계 복원 ${Math.round(lastEco * 100)}%</b><div class="pb"><i style="width:${Math.round(lastEco * 100)}%"></i></div><small>${hint}</small><small>복원된 지역 ${nd}/12</small>`;
 }
-$('hearts').addEventListener('click', () => { const l = $('list'); l.style.display = l.style.display === 'block' ? 'none' : 'block'; renderHud(); });
 let nearQ = null;
 
-const CL = { sea: new THREE.Color(0x33b5d6), shallow: new THREE.Color(0x9fe0d8), foam: new THREE.Color(0xeafbff), deep: new THREE.Color(0x175e86), sand: new THREE.Color(0xe8d79c), desert: new THREE.Color(0xdfa94f), jungle: new THREE.Color(0x2e7d3f), soil: new THREE.Color(0xc9ad74), grass: new THREE.Color(0x8cc65c), forest: new THREE.Color(0x679c50), rock: new THREE.Color(0x8b8578), snow: new THREE.Color(0xfbfdff), ice: new THREE.Color(0xbfdfe9), lava: new THREE.Color(0xff6a24), glow: new THREE.Color(0xffb060), char: new THREE.Color(0x2a2220) };
+const CL = { sea: new THREE.Color(0x33b5d6), shallow: new THREE.Color(0x9fe0d8), foam: new THREE.Color(0xeafbff), deep: new THREE.Color(0x175e86), sand: new THREE.Color(0xe8d79c), desert: new THREE.Color(0xdfa94f), jungle: new THREE.Color(0x2e7d3f), soil: new THREE.Color(0xc9ad74), grass: new THREE.Color(0x8cc65c), forest: new THREE.Color(0x679c50), rock: new THREE.Color(0x8b8578), snow: new THREE.Color(0xfbfdff), ice: new THREE.Color(0xbfdfe9), lava: new THREE.Color(0xff6a24), glow: new THREE.Color(0xffb060), char: new THREE.Color(0x2a2220), wet: new THREE.Color(0x6b5a3e) };
+const BIOME_COL = { grass: CL.grass, jungle: CL.jungle, snow: CL.snow, desert: CL.desert, rock: CL.rock };
+const DEAD = {}; { const o = {}; for (const k in BIOME_COL) { const c = BIOME_COL[k].clone(); c.getHSL(o); DEAD[k] = new THREE.Color().setHSL(.07 + o.h * .3, Math.min(.5, o.s * .5 + .12), Math.max(.13, o.l * .52)); } }
 const sM = new Float32Array(N), sM2 = new Float32Array(N);
 function updateColors(tm = 0) {
   for (let i = 0; i < N; i++) { let s = M[i]; const nb = nbr[i]; for (let j = 0; j < nb.length; j++) s += M[nb[j]]; sM[i] = s / (nb.length + 1); }
@@ -431,22 +563,17 @@ function updateColors(tm = 0) {
     else if (burned[i]) c = tmpC.copy(CL.char);
     else if (ice[i]) c = tmpC.copy(CL.ice).lerp(CL.snow, .4);
     else {
-      const lat = Math.abs(dirs[i].y), cl = clim[i], mo = sM2[i];
-      const dry = 1 - ss(16, 34, mo + cl * 26);
-      const cold = ss(.58, .8, lat + Math.max(0, h) * .035);
-      const gr = ss(10, 30, mo + cl * 10);
-      c = tmpC.copy(CL.soil).lerp(CL.grass, .5 + .5 * gr);
-      c.lerp(CL.jungle, ss(36, 52, mo + cl * 18) * (1 - cold) * (1 - ss(1.7, 2.7, h)) * .72);
-      c.lerp(CL.desert, dry * (1 - cold) * (1 - ss(2.4, 3.4, h)));
-      c.lerp(CL.rock, ss(2.6, 4.0, h) * .9);
-      c.lerp(CL.snow, Math.max(ss(4.6, 6.2, h), cold * .9));
-      c.lerp(CL.sand, sandW[i] * (1 - ss(1.3, 2.3, h)));
-      if (H[i] > 45) c.lerp(CL.lava, Math.min(.55, (H[i] - 45) / 90));
-      else if (H[i] < 12) c.lerp(CL.ice, .45);
-      if (shore[i]) c.lerp(CL.foam, .4 * Math.max(0, Math.sin(tm * .004 - i * .9)));
+      const al = tmpC2.copy(BIOME_COL[biomeOf(i)]);
+      if (shore[i]) al.lerp(CL.sand, .45 * (1 - ss(1.3, 2.3, h)));
+      const L = Math.min(1, life[i]);
+      c = tmpC.copy(DEAD[biomeOf(i)]).lerp(al, L);
+      if (M[i] > 45 && L < 1) c.lerp(CL.wet, .25 * (1 - L));
+      if (shore[i]) c.lerp(CL.foam, .4 * Math.max(0, Math.sin(tm * .004 - i * 0.9)) * Math.max(.25, L));
     }
     pcol[i * 3] = c.r; pcol[i * 3 + 1] = c.g; pcol[i * 3 + 2] = c.b;
   }
+  let es = 0, en2 = 0; for (let i = 0; i < N; i++) if (!water[i]) { es += Math.min(1, life[i]); en2++; }
+  lastEco = en2 ? es / en2 : 0;
   geo.attributes.color.needsUpdate = true;
 }
 
@@ -461,35 +588,28 @@ function frame(now) {
     // input
     let fw = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) + touch.y;
     let tn = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0) + touch.x;
-    const doH = keys.Space || touch.H, doC = keys.KeyE || touch.C, doW = keys.ShiftLeft || keys.ShiftRight || touch.W;
-    const slow = energy < 3;
+    const doA = keys.Space || touch.A; if (doA && !prevA) doAction(); prevA = doA;
+    const slow = false;
     speed += (Math.max(-.4, Math.min(1, fw)) * (slow ? .25 : 1) - speed) * Math.min(1, dt * 4);
     sHead.applyAxisAngle(sDir, -tn * 1.9 * dt);
     const axis = new THREE.Vector3().crossVectors(sDir, sHead).normalize();
     const ang = (speed * 16 * dt) / R; sDir.applyAxisAngle(axis, ang); sHead.applyAxisAngle(axis, ang);
     sDir.normalize(); sHead.addScaledVector(sDir, -sHead.dot(sDir)).normalize();
     sCell = walkNearest(sDir, sCell);
-    // actions
-    const ring = cellsNear(sCell, 3 + (save.up.reach > 1 ? 1 : 0));
-    if (doH && energy > 0.5) { energy -= 11 * dt * (hasMod('frail') ? 1.5 : 1); energySpent += 11 * dt; for (const c of ring) H[c] = Math.min(100, H[c] + 38 * dt * (1 + save.up.reach * .15) * (c === sCell ? 1.6 : 1)); if (Math.random() < .45) emit(spirit.position, new THREE.Vector3().randomDirection().multiplyScalar(5).addScaledVector(sDir, -4), [.7, .3, .08], .7); }
-    if (doC) { for (const c of ring) { H[c] = Math.max(0, H[c] - 45 * dt); } energy = Math.min(MAXE, energy + 4 * dt); if (Math.random() < .5) emit(spirit.position, new THREE.Vector3().randomDirection().multiplyScalar(6), [.5, .8, 1], .6); }
-    if (doW && energy > 0.5) { energy -= 5 * dt * (hasMod('frail') ? 1.5 : 1); energySpent += 5 * dt; for (const c of ring) W[c] = Math.min(100, W[c] + 55 * dt); for (let k = 0; k < 2; k++) emit(spirit.position, sHead.clone().multiplyScalar(14).add(new THREE.Vector3().randomDirection().multiplyScalar(3)), [.8, .9, 1], .6); }
-    // energy economy
-    const cold = H[sCell] < 22 || M[sCell] > 60;
-    if (!doH && !doW) energy += ((burn[sCell] > 0 || hearth.has(sCell) || H[sCell] > 60) ? 14 * (1 + save.up.regen * .25) : (cold ? -3 * (hasMod('frail') ? 1.5 : 1) : -.4)) * dt + (slow ? 3 * dt : 0);
-    energy = Math.max(0, Math.min(MAXE, energy));
+    energy = MAXE;
     // wind drift
     windDir.applyAxisAngle(new THREE.Vector3(0, 1, 0), dt * (hasMod('wind') ? .6 : .15)).normalize();
     if (hasMod('wind') && Math.random() < dt / 5) { const gc = (Math.random() * N) | 0; for (const c of cellsNear(gc, 6)) W[c] = Math.min(100, W[c] + 60); }
     if (speed > .2 && Math.random() < .8) emit(spirit.position.clone().addScaledVector(sHead, -2), sHead.clone().multiplyScalar(-3).add(new THREE.Vector3().randomDirection().multiplyScalar(1.2)), [1, .45, .12], .8);
     // sim
-    acc += dt; while (acc > .1) { acc -= .1; tSim += .1; sim(.1); updateQuests(.1); }
+    acc += dt; while (acc > .1) { acc -= .1; tSim += .1; updateEco(.1); }
     colT += dt; if (colT > .12) { colT = 0; updateColors(now); renderHud(); }
     // props: scale burning trees
     for (const p of props) { if (burn[p.cell] > 0 && Math.random() < .2) emit(dirs[p.cell].clone().multiplyScalar(R + qheight(p.cell) + 3), dirs[p.cell].clone().multiplyScalar(4 + Math.random() * 3).add(windDir.clone().multiplyScalar(2)), [1, .4 + Math.random() * .3, .1], 1.1); }
     for (let i = 0; i < N; i += 7) if (steam[i] > 25 && Math.random() < .15) emit(dirs[i].clone().multiplyScalar(R + qheight(i) + 1), dirs[i].clone().multiplyScalar(3), [.85, .85, .9], 1.6);
     nearQ = null; let bd = 9; for (const q of Q) { const d = q.dir.clone().multiplyScalar(R).distanceTo(sDir.clone().multiplyScalar(R)); if (d < bd) { bd = d; nearQ = q; } }
-    $('en').textContent = Math.round(energy); $('enb').style.width = (energy / MAXE * 100) + '%'; $('th').textContent = Math.round(H[sCell]); $('tm').textContent = Math.round(M[sCell]); $('tw').textContent = Math.round(W[sCell]);
+    const eco = Math.round(lastEco * 100); $('en').textContent = eco; $('enb').style.width = eco + '%';
+    $('carry').textContent = '🎒 ' + (carry.length ? carry.map((c) => c.type === 'water' ? '💧' : c.type === 'seed' ? '🌰' : '🌱').join(' ') : '비어 있음');
     if (aud.fire && aud.wind && aud.rain) { const v = Math.min(.6, burningCount * .03); aud.fire.g.gain.value = muted ? 0 : v; aud.wind.g.gain.value = muted ? 0 : Math.min(.4, W[sCell] / 200); aud.rain.g.gain.value = muted ? 0 : Math.min(.25, steamTotal / 3000); }
   }
   // spirit visuals
@@ -537,12 +657,12 @@ function frame(now) {
 }
 requestAnimationFrame(frame);
 let titleOn = true;
-function begin() { if (!titleOn || !window.__ready) return; titleOn = false; $('title').style.display = 'none'; $('press').style.display = 'none'; $('dbtn') && ($('dbtn').style.display = 'none'); started = true; say('느낌표(!) 마을로 가 보세요. 먼저: 빵 굽기, 우물, 장작, 눈사람, 풍차', 7); initAudio(); }
+function begin() { if (!titleOn || !window.__ready) return; titleOn = false; $('title').style.display = 'none'; $('press').style.display = 'none'; $('dbtn') && ($('dbtn').style.display = 'none'); started = true; say('메마른 행성… 물가에서 💧를, ❗남은 초록에서 🌰를 얻어 생명을 옮기세요 (스페이스)', 8); initAudio(); }
 addEventListener('keydown', (e) => { if (titleOn && !e.metaKey && !e.ctrlKey) begin(); });
 $('title').addEventListener('pointerdown', begin);
 $('press').textContent = '불러오는 중…';
 populate().then(() => { updateColors(0); window.__ready = true; $('press').textContent = ('ontouchstart' in window) ? '화면을 터치하세요' : '아무 키나 누르세요'; });
-window.__dbg = { get orbit(){ return { on: orbit.on, yaw: orbit.yaw, pitch: orbit.pitch, dist: orbit.dist }; }, get waterN(){ let a=0; for (let i=0;i<N;i++) a+=water[i]; return a; }, N, get hmin(){ return Math.min(...heights); }, tp(i){ const q=Q[i]; sDir.copy(q.dir); sCell=q.cell; sHead.set(0,1,0).addScaledVector(sDir,-sDir.y).normalize(); }, get energy(){return energy}, camera, sun, planet, hemi, Q, H, M, W, burn, get sCell() { return sCell; }, nbr, dirs, setStarted: () => begin(), begin };
+window.__dbg = { life, plants, carry, pond, biomeOf, water, heights, act: () => doAction(), tick(sec){ for (let k = 0; k < sec * 10; k++) updateEco(.1); }, eco: () => lastEco, M, tpCell(i){ sDir.copy(dirs[i]); sCell = i; sHead.set(0, 1, 0).addScaledVector(sDir, -sDir.y).normalize(); }, get orbit(){ return { on: orbit.on, yaw: orbit.yaw, pitch: orbit.pitch, dist: orbit.dist }; }, get waterN(){ let a=0; for (let i=0;i<N;i++) a+=water[i]; return a; }, N, get hmin(){ return Math.min(...heights); }, tp(i){ const q=Q[i]; sDir.copy(q.dir); sCell=q.cell; sHead.set(0,1,0).addScaledVector(sDir,-sDir.y).normalize(); }, get energy(){return energy}, camera, sun, planet, hemi, Q, H, M, W, burn, get sCell() { return sCell; }, nbr, dirs, setStarted: () => begin(), begin };
 
 // ---------- run summary / meta progression
 const UPS = { energy: ['불씨 용량 +20', '시작 에너지와 최대치'], reach: ['열 범위/세기', '불어넣기 범위 +1칸(2단계부터), 세기 +15%'], regen: ['불씨 회복', '화덕/불 위에서 회복 +25%'] };
