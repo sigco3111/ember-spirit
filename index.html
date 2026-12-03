@@ -10,7 +10,7 @@ canvas{display:block}
 .pill{background:#ffffff14;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid #ffffff30;border-radius:22px;box-shadow:0 4px 18px #0006}
 #hearts{position:fixed;left:12px;top:12px;padding:7px 12px;font-size:15px;letter-spacing:2px;pointer-events:auto;cursor:pointer}
 #hearts .h{color:#ffffff40}#hearts .h.on{color:#e07a7a}
-#list{position:fixed;left:12px;top:56px;padding:8px 12px;font-size:12.5px;line-height:1.55;display:none;max-width:70vw}
+#list{position:fixed;left:12px;top:150px;padding:8px 12px;font-size:12.5px;line-height:1.55;display:none;max-width:70vw}
 #list .on{color:#ffd27a}#list .done{color:#9fe6a0}#list .lock{opacity:.5}
 #goal{position:fixed;bottom:110px;left:50%;transform:translateX(-50%);max-width:88vw;padding:6px 14px;border-radius:18px;background:#000a;color:#fff;font-size:13px;line-height:1.35;display:flex;gap:8px;align-items:center;pointer-events:none;z-index:6;border:1px solid #ffd27a88}#garr{font-size:20px;color:#ffd27a;display:inline-block}
 #card{position:fixed;left:12px;bottom:14px;width:min(300px,56vw);padding:10px 14px;font-size:13px;line-height:1.45}
@@ -34,11 +34,13 @@ canvas{display:block}
 #joy{position:absolute;left:24px;bottom:28px;width:120px;height:120px;border-radius:60px;background:#fff2;touch-action:none}
 #joy i{position:absolute;left:40px;top:40px;width:40px;height:40px;border-radius:20px;background:#ffb34799}
 .tb{position:absolute;right:20px;width:68px;height:68px;border-radius:34px;background:#ff8a3d88;border:2px solid #ffd27a;color:#fff;font-size:15px;font-weight:700;display:flex;align-items:center;justify-content:center;touch-action:none;user-select:none}
+#zinfo{position:fixed;left:12px;top:50px;font-size:12.5px;line-height:1.5;padding:6px 10px;max-width:62vw;pointer-events:none;z-index:5}
 #cambtn{position:fixed;right:12px;bottom:60px;z-index:4;padding:8px 12px;font-size:13px;border-radius:10px;border:1px solid #ffffff44;background:#0a0614aa;color:#fff4e0;cursor:pointer;font-family:inherit}
 #credits{position:fixed;right:8px;bottom:5px;font-size:10px;opacity:.5;pointer-events:none}
 @media (max-width:760px){
 #hearts{font-size:11px;padding:5px 9px;letter-spacing:1px}
-#list{top:44px;font-size:11px}
+#list{top:150px;font-size:11px}
+#zinfo{top:40px;font-size:11px;padding:5px 9px}
 #bars{width:118px;font-size:10.5px;padding:6px 10px}
 #card{bottom:176px;left:10px;width:min(230px,60vw);font-size:11.5px;padding:8px 10px;line-height:1.35}
 #card b{font-size:12.5px}

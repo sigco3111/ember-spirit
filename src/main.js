@@ -119,7 +119,7 @@ for (let i = 0; i < N; i++) {
   const p3 = d.clone().multiplyScalar(R); const n1 = noise(p3), n2 = noise(p3.clone().multiplyScalar(2.3).add(new THREE.Vector3(5, 1, 3)));
   let h = n1 * 3.1 + Math.max(0, n2) * 2.6 + n2 * .5; rawH[i] = h;
   const nearQuest = ico.some((q) => q.dot(d) > .96);
-  if (h < -0.55 && !nearQuest) { water[i] = 1; h = -1.1; } else if (nearQuest) h = Math.max(h, 0.2);
+  if (h < -0.55 && !nearQuest) { water[i] = 1; h = -1.1; } else if (nearQuest) { h = Math.max(h, 0.2); rawH[i] = h; }
   heights[i] = h;
   const hv = Math.max(rawH[i], -1.8); pos.setXYZ(i, d.x * (R + hv), d.y * (R + hv), d.z * (R + hv));
 }
@@ -247,6 +247,7 @@ const Q = [
 ];
 const perm = ico.map((_, i) => i); if (hasMod('shuffle')) for (let i = 11; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [perm[i], perm[j]] = [perm[j], perm[i]]; }
 const BONUS = ['fast', 'clean', 'frugal'];
+const LIFE_NEED = .15, PLANT_NEED = 4;
 Q.forEach((q, i) => { q.dir = ico[perm[i]]; q.bonus = BONUS[Math.floor(rnd() * 3)]; q.bonusOk = false; q.cell = nearest(q.dir); q.prog = 0; q.done = false; q.locked = false; q.cells = []; });
 function cellsNear(c, depth) { const seen = new Set([c]); let f = [c]; for (let d = 0; d < depth; d++) { const nf = []; for (const x of f) for (const n of nbr[x]) if (!seen.has(n)) { seen.add(n); nf.push(n); } f = nf; } return [...seen]; }
 Q.forEach((q) => { q.cells = cellsNear(q.cell, 5); });
@@ -610,7 +611,12 @@ function placeAnimal(a, dt) {
   a.cell = walkNearest(a.dir, a.cell);
   const alt = R + qheight(a.cell) + (a.swim ? -1.6 : .12);
   a.obj.position.copy(a.dir).multiplyScalar(alt);
-  const z = (a.moveVec || a.wanderDir || sHead).clone().addScaledVector(a.dir, -(a.moveVec || a.wanderDir || sHead).dot(a.dir)).normalize();
+  const want = (a.faceVec || a.moveVec || a.wanderDir || sHead).clone(); want.addScaledVector(a.dir, -want.dot(a.dir));
+  if (want.lengthSq() < 1e-8) want.copy(sHead).addScaledVector(a.dir, -sHead.dot(a.dir));
+  want.normalize();
+  if (!a.hd) a.hd = want.clone();
+  else { a.hd.addScaledVector(a.dir, -a.hd.dot(a.dir)); if (a.hd.lengthSq() < 1e-8) a.hd.copy(want); a.hd.normalize(); if (dt > 0) a.hd.lerp(want, Math.min(1, 5 * dt)); else a.hd.copy(want); a.hd.addScaledVector(a.dir, -a.hd.dot(a.dir)).normalize(); }
+  const z = a.hd.clone();
   const x = new THREE.Vector3().crossVectors(a.dir, z).normalize(); const z2 = new THREE.Vector3().crossVectors(x, a.dir).normalize();
   a.obj.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, a.dir, z2));
 }
@@ -635,7 +641,7 @@ function updateAnimals(dt) {
       if (ang <= .3) {
         for (const q of Q) {
           if (water[q.cell] || !q.cells.includes(a.cell)) continue;
-          if (!(q.lifeAvg > .3 || q.done)) continue;
+          if (!(q.lifeAvg > LIFE_NEED * .8 || q.done)) continue;
           if ((BIOME_ANIMALS[biomeOf(q.cell)] || []).includes(a.species)) {
             a.follow = false; a.home = a.cell; heartBurst(a, 12);
             say('🐾 ' + a.name + '(이)가 ' + q.name + '에 정착했어요!', 2.5); blip();
@@ -643,28 +649,52 @@ function updateAnimals(dt) {
           }
         }
       }
-    } else {
+    } else if (a.swim) {
       a.wanderT -= dt;
       if (a.wanderT <= 0) {
         a.wanderT = 3 + Math.random() * 5;
-        if (Math.random() < .6) {
-          const opts = (nbr[a.cell] || []).filter((c) => a.swim ? water[c] : !water[c] && !pond[c]);
-          if (opts.length) a.wanderDir = dirs[opts[(Math.random() * opts.length) | 0]].clone();
-        } else a.wanderDir = null;
+        if (Math.random() < .7) { const opts = (nbr[a.cell] || []).filter((c) => water[c]); if (opts.length) a.wanderDir = dirs[opts[(Math.random() * opts.length) | 0]].clone(); } else a.wanderDir = null;
       }
       if (a.wanderDir) {
         const ang = a.dir.angleTo(a.wanderDir);
-        if (ang > .01) {
-          const axis = new THREE.Vector3().crossVectors(a.dir, a.wanderDir);
-          if (axis.lengthSq() > 1e-6) { axis.normalize(); a.dir.applyAxisAngle(axis, Math.min(ang, .3 * dt)); }
-          moving = true;
-        } else a.wanderDir = null;
-        if (a.swim && !water[walkNearest(a.dir, a.cell)]) a.wanderDir = null;
+        if (ang > .01) { const axis = new THREE.Vector3().crossVectors(a.dir, a.wanderDir); if (axis.lengthSq() > 1e-6) { axis.normalize(); a.dir.applyAxisAngle(axis, Math.min(ang, .3 * dt)); } moving = true; } else a.wanderDir = null;
+        if (!water[walkNearest(a.dir, a.cell)]) a.wanderDir = null;
+      }
+    } else {
+      // land animals: idle (varied) -> pick a destination -> walk there -> idle; react to the player
+      const pAng = a.dir.angleTo(sDir);
+      a.faceVec = null;
+      if (a.st === 'walk' && a.dest) {
+        const ang = a.dir.angleTo(a.dest);
+        const nxt = (() => { const ax = new THREE.Vector3().crossVectors(a.dir, a.dest); if (ax.lengthSq() < 1e-8) return null; ax.normalize(); const t = a.dir.clone().applyAxisAngle(ax, Math.min(ang, .02)); const c = walkNearest(t, a.cell); return (water[c] || pond[c]) ? null : ax; })();
+        if (ang > (a.destStop || .012) && nxt) {
+          a.moveVec = a.dest.clone().addScaledVector(a.dir, -a.dest.dot(a.dir)).normalize();
+          a.dir.applyAxisAngle(nxt, Math.min(ang, (a.spd || .06) * dt)); moving = true;
+        } else { a.st = 'idle'; a.dest = null; a.wanderT = 1 + Math.random() * 2.5; }
+      } else {
+        a.st = 'idle'; a.wanderT -= dt;
+        if (pAng < .3) { a.faceVec = sDir.clone().addScaledVector(a.dir, -sDir.dot(a.dir)); }
+        if (a.wanderT <= 0) {
+          a.wanderT = 1.5 + Math.random() * 3;
+          if (pAng < .3 && pAng > .07 && Math.random() < .45) { a.dest = sDir.clone(); a.destStop = .05; a.st = 'walk'; a.spd = a.size === 'big' ? .05 : .07; }
+          else {
+            const opts = cellsNear(a.cell, 5).filter((c) => !water[c] && !pond[c] && c !== a.cell && dirs[c].angleTo(dirs[a.home]) < .5);
+            if (opts.length) { a.dest = dirs[opts[(Math.random() * opts.length) | 0]].clone(); a.destStop = .012; a.st = 'walk'; a.spd = (a.size === 'big' ? .045 : .06) * (.8 + Math.random() * .5); }
+          }
+        }
       }
     }
     placeAnimal(a, dt);
-    if (!a.swim) playAnim(a, moving ? (a.follow ? 'Gallop' : 'Walk') : (Math.random() < .002 ? 'Eating' : 'Idle'));
-    else playAnim(a, moving ? 'Swim_Fast' : 'Swim');
+    if (!a.swim) {
+      let want;
+      if (moving) want = a.follow ? 'Gallop' : 'Walk';
+      else {
+        a.clipT = (a.clipT || 0) - dt;
+        if (a.clipT <= 0 || !a.idleClip) { const r = Math.random(); const pool = ['Idle', 'Idle', 'Idle_2', 'Eating', 'Idle_Headlow', 'Idle_2_HeadLow'].filter((n) => a.clips[n]); a.idleClip = pool[(Math.random() * pool.length) | 0] || 'Idle'; a.clipT = 2.5 + Math.random() * 3.5; }
+        want = a.idleClip;
+      }
+      playAnim(a, want); const act = a.clips[a.cur]; if (act) act.timeScale = a.cur === 'Walk' ? 1.15 : 1;
+    } else { const sw = a.clips.Swim ? (moving ? 'Swim_Fast' : 'Swim') : (moving ? 'Swimming_Fast' : 'Swimming_Normal'); playAnim(a, sw); }
     if (!a.swim && !a.follow && Math.abs(speed) < .15 && 1 - a.dir.dot(sDir) < .0008) {
       a.petT += dt;
       if (a.petT > 2 && a.petCd <= 0) {
@@ -782,7 +812,6 @@ function guide() {
   const nearW = () => { const c = nearestCell((i) => water[i]); return c >= 0 ? dirs[c] : null; };
   const pk0 = started ? nearestPickup() : null;
   if (pk0 && pk0.kind === 'water' && !hasW) { return { target: null, tname: '', step: '💧 Space: 물 푸기 (물통 ' + cnt().w + '/' + BAG_W + ')' }; }
-  if (nz && !hasA && !hasP && !hasW && nz.dir.angleTo(sDir) * R < (nz.ringR || 6)) { let m2 = 0; for (const c of nz.cells) { const p = plantAt.get(c); if (p && p.stage === 2) m2 += p.fit ? 1 : .65; } return { target: null, tname: '', step: '📍 ' + nz.name + ' 복원 구역 안 · 🌳 다 자란 식물 ' + Math.floor(m2) + '/4 · 🌱 생명도 ' + Math.round((nz.lifeAvg || 0) * 100) + '/50% · 🐾 동물 ' + (nz.animalOk ? '✔' : '필요') }; }
   if (visitMarks.length && !hasA && !hasP && !hasW) { const v = visitMarks[0]; return { target: v.a.dir, tname: v.a.name, step: '🐾 새 친구가 찾아왔어요! 화살표 쪽으로 가 보세요' }; }
   if (hasA) { target = nz ? nz.dir : null; tname = nz ? nz.name : ''; step = '🐾 동물을 ' + (nz ? '❗ ' + nz.name + ' 쪽' : '어울리는 지역') + '에 내려놓으세요 (Space)'; }
   else if (hasP) { if (dry && hasW) { step = '💧 Space: 물을 주며 심기'; }
@@ -790,6 +819,17 @@ function guide() {
   else if (hasW) { target = nz ? nz.dir : null; tname = nz ? nz.name : ''; step = wetHere ? '여긴 이미 젖었어요. 옆의 갈색 마른 땅으로 이동하세요' : dry ? '마른 땅이에요! Space로 💧 뿌리세요' : '❗ ' + (nz ? nz.name : '지역') + ' 쪽 갈색 마른 땅으로 가서 뿌리세요'; }
   else { const pk = started ? nearestPickup() : null; if (pk) { step = 'Space: ' + pk.label; } else { target = nearW(); tname = '물가'; step = plants.filter((p) => p.stage === 2).length >= 3 ? '🌳 다 자란 식물이 3그루 이상 모인 곳엔 동물이 찾아와요. 계속 심어 보세요' : '1) 파란 물가로 가서 💧 푸기 → 2) 씨앗 심기 → 3) 식물이 자라면 동물이 찾아와요'; } }
   return { target, tname, step };
+}
+const zinfoEl = document.createElement('div'); zinfoEl.id = 'zinfo'; zinfoEl.className = 'pill'; zinfoEl.style.display = 'none'; document.body.appendChild(zinfoEl);
+function renderZone() {
+  if (!started || finished) { zinfoEl.style.display = 'none'; return; }
+  const open = Q.filter((q) => !q.done && !q.locked && q.req.every((id) => Q.find((x) => x.id === id).done)).sort((a, b) => b.dir.dot(sDir) - a.dir.dot(sDir))[0];
+  if (!open) { zinfoEl.style.display = 'none'; return; }
+  let m2 = 0; for (const c of open.cells) { const p = plantAt.get(c); if (p && p.stage === 2) m2 += p.fit ? 1 : .65; }
+  const lf = Math.round((open.lifeAvg || 0) * 100), ln = Math.round(LIFE_NEED * 100), ang = Math.round(open.dir.angleTo(sDir) * R);
+  const ok = (b) => (b ? '✅' : '⬜'); const inz = ang < (open.ringR || 6);
+  zinfoEl.style.display = 'block';
+  zinfoEl.innerHTML = '<b>📍 ' + open.name + '</b> ' + (inz ? '(구역 안)' : ang + 'm') + '<br>' + ok(m2 >= PLANT_NEED) + ' 🌳 다 자란 식물 ' + Math.floor(m2) + '/' + PLANT_NEED + '<br>' + ok(lf >= ln) + ' 🌱 생명도 ' + Math.min(lf, 99) + '/' + ln + '%<br>' + ok(!!open.animalOk) + ' 🐾 동물 ' + (open.animalOk ? 1 : 0) + '/1';
 }
 function renderGoal() {
   if (!started || finished) { goalEl.style.display = 'none'; return; }
@@ -894,9 +934,9 @@ function updateEco(dt) {
     q.lifeAvg = lf / n2;
     const zb = biomeOf(q.cell);
     q.animalOk = water[q.cell] ? true : animals.some((a) => q.cells.includes(a.cell) && !a.swim && (BIOME_ANIMALS[zb] || []).includes(a.species));
-    if (m2 >= 4 && q.lifeAvg > .5 && !q.animalOk && !q.hinted) { q.hinted = true; say('🐾 ' + q.name + '에 어울리는 동물을 데려와 정착시켜 주세요', 3.5); }
+    if (m2 >= PLANT_NEED && q.lifeAvg > LIFE_NEED && !q.animalOk && !q.hinted) { q.hinted = true; say('🐾 ' + q.name + '에 어울리는 동물을 데려와 정착시켜 주세요', 3.5); }
     if (q.lamp) { const wantPaw = q.hinted && !q.animalOk && !q.done; if (!!q.pawLamp !== wantPaw) { q.pawLamp = wantPaw; q.lamp.material.map = labelTex(wantPaw ? '🐾' : '!'); q.lamp.material.needsUpdate = true; } }
-    if (m2 >= 4 && q.lifeAvg > .5 && q.animalOk) {
+    if (m2 >= PLANT_NEED && q.lifeAvg > LIFE_NEED && q.animalOk) {
       q.done = true; say(`🌸 ${q.name} 복원!`, 3); blip();
       for (let k = 0; k < 6; k++) { const c = q.cells[(Math.random() * q.cells.length) | 0]; if (water[c] || pond[c] || plantAt.has(c)) continue; place(Math.random() < .5 ? 'flower_redA' : 'flower_yellowA', c, .9 + Math.random() * .5, Math.random() * 6); }
       questBurst(q, { n: 70, col: [.5, .95, .5] });
@@ -935,7 +975,7 @@ function updateEco(dt) {
     breedT = 0;
     if (animals.length < 26) {
       for (const q of Q) {
-        if (water[q.cell] || !(q.done || q.lifeAvg > .5)) continue;
+        if (water[q.cell] || !(q.done || q.lifeAvg > LIFE_NEED)) continue;
         const zb = biomeOf(q.cell);
         const here = animals.filter((a) => !a.swim && q.cells.includes(a.cell));
         for (const sp of BIOME_ANIMALS[zb] || []) {
@@ -1021,7 +1061,7 @@ function frame(now) {
     // sim
     acc += dt; while (acc > .1) { acc -= .1; tSim += .1; updateEco(.1); }
     updateAnimals(dt); updateEnding(dt); saveT += dt; if (saveT > 15) { saveT = 0; saveRun(); }
-    colT += dt; if (colT > .12) { colT = 0; updateColors(now); renderHud(); renderGoal(); updateWetRings(now);
+    colT += dt; if (colT > .12) { colT = 0; updateColors(now); renderHud(); renderZone(); renderGoal(); updateWetRings(now);
       const prog = Q.reduce((s, q) => s + (q.done ? 1 : Math.min(.99, (q.lifeAvg || 0) / .5)), 0) / 12;
       scene.background.copy(SKY_DEAD).lerp(SKY_ALIVE, prog);
       stars.material.opacity = .9 - prog * .55;
@@ -1122,7 +1162,7 @@ async function restoreRun() {
 }
 let runSaveRestored = false;
 populate().then(async () => { await restoreRun(); updateColors(0); window.__ready = true; $('press').textContent = ('ontouchstart' in window) ? '화면을 터치하세요' : '아무 키나 누르세요'; });
-window.__dbg = { THREE, R, spirit, camera, scene, visitMarks, get actInfo() { return curAct ? { t: curAct.t, c: curAct.c.toString(16), icon: curAct.icon } : null; }, life, plants, carry, pond, biomeOf, water, heights, animals, spawnAnimal, spawnPlant, plantAt, ghost, saveRun, get restored(){ return runSaveRestored; }, get ending(){ return ending; }, act: () => doAction(), tick(sec){ for (let k = 0; k < sec * 10; k++) updateEco(.1); }, get curA(){ return curA; }, get actT(){ return actT; }, get clipT(){ return curA && clips[curA] ? clips[curA].time : -1; }, get anims(){ return Object.keys(clips); }, get mixerOn(){ return !!mixer; }, get wizErr(){ return window.__wizErr || null; }, get wizN(){ return g_animN; }, eco: () => lastEco, M, tpCell(i){ sDir.copy(dirs[i]); sCell = i; sHead.set(0, 1, 0).addScaledVector(sDir, -sDir.y).normalize(); }, get orbit(){ return { on: orbit.on, yaw: orbit.yaw, pitch: orbit.pitch, dist: orbit.dist }; }, get waterN(){ let a=0; for (let i=0;i<N;i++) a+=water[i]; return a; }, N, get hmin(){ return Math.min(...heights); }, tp(i){ const q=Q[i]; sDir.copy(q.dir); sCell=q.cell; sHead.set(0,1,0).addScaledVector(sDir,-sDir.y).normalize(); }, get energy(){return energy}, camera, renderer, scene, sun, planet, hemi, Q, H, M, W, burn, get sCell() { return sCell; }, nbr, dirs, setStarted: () => begin(), begin };
+window.__dbg = { THREE, R, rawH, Q, spirit, camera, scene, visitMarks, get actInfo() { return curAct ? { t: curAct.t, c: curAct.c.toString(16), icon: curAct.icon } : null; }, life, plants, carry, pond, biomeOf, water, heights, animals, spawnAnimal, spawnPlant, plantAt, ghost, saveRun, get restored(){ return runSaveRestored; }, get ending(){ return ending; }, act: () => doAction(), tick(sec){ for (let k = 0; k < sec * 10; k++) updateEco(.1); }, get curA(){ return curA; }, get actT(){ return actT; }, get clipT(){ return curA && clips[curA] ? clips[curA].time : -1; }, get anims(){ return Object.keys(clips); }, get mixerOn(){ return !!mixer; }, get wizErr(){ return window.__wizErr || null; }, get wizN(){ return g_animN; }, eco: () => lastEco, M, tpCell(i){ sDir.copy(dirs[i]); sCell = i; sHead.set(0, 1, 0).addScaledVector(sDir, -sDir.y).normalize(); }, get orbit(){ return { on: orbit.on, yaw: orbit.yaw, pitch: orbit.pitch, dist: orbit.dist }; }, get waterN(){ let a=0; for (let i=0;i<N;i++) a+=water[i]; return a; }, N, get hmin(){ return Math.min(...heights); }, tp(i){ const q=Q[i]; sDir.copy(q.dir); sCell=q.cell; sHead.set(0,1,0).addScaledVector(sDir,-sDir.y).normalize(); }, get energy(){return energy}, camera, renderer, scene, sun, planet, hemi, Q, H, M, W, burn, get sCell() { return sCell; }, nbr, dirs, setStarted: () => begin(), begin };
 
 // ---------- run summary / meta progression
 const UPS = { energy: ['불씨 용량 +20', '시작 에너지와 최대치'], reach: ['열 범위/세기', '불어넣기 범위 +1칸(2단계부터), 세기 +15%'], regen: ['불씨 회복', '화덕/불 위에서 회복 +25%'] };
