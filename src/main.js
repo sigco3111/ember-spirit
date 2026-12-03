@@ -735,7 +735,7 @@ function updateWetRings(tm) {
   for (let i = wetRings.length - 1; i >= 0; i--) { const w = wetRings[i]; const f = (M[w.cell] - 34) / 50; if (f <= 0) { scene.remove(w.m); wetRings.splice(i, 1); continue; } w.m.material.opacity = Math.min(.9, f+.15) * (.75 + .25 * Math.sin(tm * .004)); }
 }
 // goal guide: what to do next + arrow to the target
-const goalEl = document.createElement('div'); goalEl.id = 'goal'; goalEl.innerHTML = '<span id="garr">➤</span><span id="gtxt"></span>'; document.body.appendChild(goalEl);
+const goalEl = document.createElement('div'); goalEl.id = 'goal'; goalEl.style.display = 'none'; goalEl.innerHTML = '<span id="garr">➤</span><span id="gtxt"></span>'; document.body.appendChild(goalEl);
 function nearestCell(pred) { let best = -1, bd = -2; for (let i = 0; i < N; i++) { if (!pred(i)) continue; const d = dirs[i].dot(sDir); if (d > bd) { bd = d; best = i; } } return best; }
 function guide() {
   let target = null, tname = '', step = '';
@@ -751,6 +751,8 @@ function guide() {
   return { target, tname, step };
 }
 function renderGoal() {
+  if (!started || finished) { goalEl.style.display = 'none'; return; }
+  goalEl.style.display = 'flex';
   const g = guide(); $('gtxt').textContent = g.step;
   const arr = $('garr');
   if (!g.target) { arr.style.display = 'none'; return g; }
