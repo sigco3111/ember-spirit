@@ -4,6 +4,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 const R = 40;
@@ -19,8 +20,29 @@ scene.fog = null;
 const camera = new THREE.PerspectiveCamera(46, innerWidth / innerHeight, 0.5, 1200);
 camera.position.set(0, 40, 118);
 const composer = new EffectComposer(renderer); composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), .22, .5, .92); composer.addPass(bloom); composer.addPass(new OutputPass());
-addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), .3, .6, .9); composer.addPass(bloom);
+const fin = new ShaderPass({ uniforms: { tDiffuse: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uTime: { value: 0 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 uRes; uniform float uTime; varying vec2 vUv;
+    float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.453))) * 43758.5453); }
+    void main(){
+      float d = abs(vUv.y - .45);
+      float amt = smoothstep(.16, .6, d);
+      vec3 col = vec3(0.0);
+      float rot = hash(vUv * uRes) * 6.2831;
+      vec2 asp = vec2(uRes.y / uRes.x, 1.0) * .014 * amt;
+      for (int i = 0; i < 16; i++) { float fi = float(i); float r = sqrt((fi + .5) / 16.), a = fi * 2.39996 + rot; col += texture2D(tDiffuse, vUv + vec2(cos(a), sin(a)) * r * asp).rgb; }
+      col /= 16.0;
+      vec2 q = vUv - .5; col *= 1.0 - dot(q, q) * .5;
+      col += (hash(vUv * uRes + fract(uTime * .001) * 100.0) - .5) * .02;
+      gl_FragColor = vec4(max(col, 0.0), 1.0);
+    }` });
+composer.addPass(fin); composer.addPass(new OutputPass());
+const POSTP = new URLSearchParams(location.search).get('post');
+let postOn = POSTP != null ? POSTP !== '0' : !matchMedia('(pointer:coarse)').matches;
+addEventListener('keydown', (e) => { if (e.code === 'KeyP') postOn = !postOn; });
+addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); fin.uniforms.uRes.value.set(innerWidth * renderer.getPixelRatio(), innerHeight * renderer.getPixelRatio()); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
+fin.uniforms.uRes.value.set(innerWidth * renderer.getPixelRatio(), innerHeight * renderer.getPixelRatio());
 
 // ---------- save, seed, modifiers
 const SAVE_KEY = 'ember_save_v1';
@@ -60,7 +82,7 @@ for (let i = 0; i < N; i++) {
   const nearQuest = ico.some((q) => q.dot(d) > .96);
   if (h < -0.55 && !nearQuest) { water[i] = 1; h = -1.1; } else if (nearQuest) h = Math.max(h, 0.2);
   heights[i] = h;
-  const hv = water[i] ? -2.4 : heights[i]; pos.setXYZ(i, d.x * (R + hv), d.y * (R + hv), d.z * (R + hv));
+  const hv = Math.max(rawH[i], -1.8); pos.setXYZ(i, d.x * (R + hv), d.y * (R + hv), d.z * (R + hv));
 }
 geo.computeVertexNormals();
 const nbrSet = Array.from({ length: N }, () => new Set());
@@ -77,32 +99,23 @@ const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
 const H = new Float32Array(N).fill(hasMod('winter') ? 8 : 18), M = new Float32Array(N).fill(25), W = new Float32Array(N).fill(10);
 const fuel = new Float32Array(N), ice = new Uint8Array(N), burn = new Float32Array(N), steam = new Float32Array(N);
 for (let i = 0; i < N; i++) { if (water[i]) { M[i] = 95; H[i] = 14; continue; } M[i] = 20 + 25 * (noise(dirs[i].clone().multiplyScalar(R * 1.3)) + .5) + (hasMod('wet') ? 25 : 0); }
-const planet = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x5f7a3d, roughness: 1, metalness: 0, flatShading: false }));
+const pcol = new Float32Array(N * 3); geo.setAttribute('color', new THREE.BufferAttribute(pcol, 3));
+const planet = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
 scene.add(planet);
-// coarse voxel columns (mizzle-chunky): big boxes on a low-res icosphere, colors averaged from fine cells
-const QSTEP = 1.5;
-let cg = new THREE.IcosahedronGeometry(1, 9); cg.deleteAttribute('normal'); cg.deleteAttribute('uv'); cg = mergeVertices(cg, 1e-4);
-const CN = cg.attributes.position.count;
-const cdirs = []; { const cp = cg.attributes.position; for (let j = 0; j < CN; j++) cdirs.push(new THREE.Vector3().fromBufferAttribute(cp, j).normalize()); }
-const cmap = new Int32Array(N);
-for (let i = 0; i < N; i++) { let b = 0, bd = -2; for (let j = 0; j < CN; j++) { const d = dirs[i].dot(cdirs[j]); if (d > bd) { bd = d; b = j; } } cmap[i] = b; }
-const cWater = new Uint8Array(CN), cTop = new Float32Array(CN);
-{ const cnt = new Uint16Array(CN), wsum = new Uint16Array(CN), hsum = new Float32Array(CN);
-  for (let i = 0; i < N; i++) { const c = cmap[i]; cnt[c]++; hsum[c] += heights[i]; if (water[i]) wsum[c]++; }
-  var cNbr = Array.from({ length: CN }, () => new Set()); const cidx = cg.index.array;
-  for (let t = 0; t < cidx.length; t += 3) { const a = cidx[t], b = cidx[t + 1], c2 = cidx[t + 2]; cNbr[a].add(b).add(c2); cNbr[b].add(a).add(c2); cNbr[c2].add(a).add(b); }
-  const hAvg = new Float32Array(CN); for (let j = 0; j < CN; j++) hAvg[j] = hsum[j] / cnt[j];
-  const hSm = new Float32Array(CN); for (let j = 0; j < CN; j++) { let s = hAvg[j], k = 1; for (const nb of cNbr[j]) { s += hAvg[nb]; k++; } hSm[j] = s / k; }
-  for (let j = 0; j < CN; j++) { cWater[j] = wsum[j] > cnt[j] * .25 ? 1 : 0; cTop[j] = cWater[j] ? -QSTEP : Math.round(hSm[j] / QSTEP) * QSTEP; }
-  for (const q of ico) { let b = 0, bd = -2; for (let j = 0; j < CN; j++) { const d = q.dot(cdirs[j]); if (d > bd) { bd = d; b = j; } } cWater[b] = 0; cTop[b] = Math.max(0, cTop[b]); } }
-const qheight = (i) => cTop[cmap[i]];
-const cEdge = new Uint8Array(CN); for (let j = 0; j < CN; j++) if (cWater[j]) { for (const nb of cNbr[j]) if (!cWater[nb]) { cEdge[j] = 1; break; } }
-const glowC = new THREE.Color(0xaef4ff);
-const vox = new THREE.InstancedMesh(new THREE.BoxGeometry(5.6, 1, 5.6), new THREE.MeshStandardMaterial({ roughness: .8, metalness: .02 }), CN);
-{ const M4 = new THREE.Matrix4(), Qq = new THREE.Quaternion(), Vv = new THREE.Vector3(), Sv = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
-  for (let j = 0; j < CN; j++) { const d = cdirs[j]; const top = R + cTop[j]; Qq.setFromUnitVectors(Y, d); Vv.copy(d).multiplyScalar(top - 3.6); Sv.set(1, 7.2, 1); M4.compose(Vv, Qq, Sv); vox.setMatrixAt(j, M4); vox.setColorAt(j, tmpC2.set(0x8cc65c)); } }
-scene.add(vox);
-const fcol = new Float32Array(N * 3);
+// smooth terrain height (mizzle-style: no quantization, single welded mesh)
+const qheight = (i) => heights[i];
+// underwater depth (steps from land) for shore-to-deep color gradient
+const wDepth = new Float32Array(N);
+{ const dist = new Int16Array(N).fill(-1); const bfs = [];
+  for (let i = 0; i < N; i++) if (!water[i]) { dist[i] = 0; bfs.push(i); }
+  for (let hd = 0; hd < bfs.length; hd++) { const c0 = bfs[hd]; if (dist[c0] >= 6) continue; for (const nn of nbr[c0]) if (water[nn] && dist[nn] < 0) { dist[nn] = dist[c0] + 1; bfs.push(nn); } }
+  for (let i = 0; i < N; i++) if (water[i]) wDepth[i] = dist[i] < 0 ? 6 : dist[i]; }
+// ocean: transparent glossy sphere with gentle wobble (mizzle-style)
+const oceanT = { value: 0 };
+const omat = new THREE.MeshPhongMaterial({ color: 0x39b8dc, transparent: true, opacity: .68, shininess: 260, specular: 0x4a5a66 });
+omat.onBeforeCompile = (sh) => { sh.uniforms.uT = oceanT; sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uT;').replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += normal * (sin(position.x * 1.7 + uT * .0011) + sin(position.y * 2.3 + uT * .0009) + sin(position.z * 1.9 - uT * .0013)) * 0.12;'); };
+const ocean = new THREE.Mesh(new THREE.SphereGeometry(R - .35, 96, 64), omat);
+scene.add(ocean);
 const nearest = (v) => { let b = 0, bd = -2; for (let i = 0; i < N; i++) { const d = dirs[i].dot(v); if (d > bd) { bd = d; b = i; } } return b; };
 // speed up nearest with a coarse hint: walk from last cell
 function walkNearest(v, start) { let c = start, best = dirs[c].dot(v); for (;;) { let moved = false; for (const n of nbr[c]) { const d = dirs[n].dot(v); if (d > best) { best = d; c = n; moved = true; } } if (!moved) return c; } }
@@ -360,14 +373,14 @@ function renderHud() {
 $('hearts').addEventListener('click', () => { const l = $('list'); l.style.display = l.style.display === 'block' ? 'none' : 'block'; renderHud(); });
 let nearQ = null;
 
-const CL = { sea: new THREE.Color(0x33b5d6), deep: new THREE.Color(0x1f7ea8), sand: new THREE.Color(0xe8d79c), soil: new THREE.Color(0xc9ad74), grass: new THREE.Color(0x8cc65c), forest: new THREE.Color(0x679c50), rock: new THREE.Color(0x9d998f), snow: new THREE.Color(0xf2f6f8), ice: new THREE.Color(0xbfdfe9), lava: new THREE.Color(0xff6a24), glow: new THREE.Color(0xffb060), char: new THREE.Color(0x2a2220) };
+const CL = { sea: new THREE.Color(0x33b5d6), shallow: new THREE.Color(0x9fe0d8), foam: new THREE.Color(0xeafbff), deep: new THREE.Color(0x1f7ea8), sand: new THREE.Color(0xe8d79c), soil: new THREE.Color(0xc9ad74), grass: new THREE.Color(0x8cc65c), forest: new THREE.Color(0x679c50), rock: new THREE.Color(0x9d998f), snow: new THREE.Color(0xf2f6f8), ice: new THREE.Color(0xbfdfe9), lava: new THREE.Color(0xff6a24), glow: new THREE.Color(0xffb060), char: new THREE.Color(0x2a2220) };
 const sM = new Float32Array(N), sM2 = new Float32Array(N);
 function updateColors(tm = 0) {
   for (let i = 0; i < N; i++) { let s = M[i]; const nb = nbr[i]; for (let j = 0; j < nb.length; j++) s += M[nb[j]]; sM[i] = s / (nb.length + 1); }
   for (let i = 0; i < N; i++) { let s = sM[i]; const nb = nbr[i]; for (let j = 0; j < nb.length; j++) s += sM[nb[j]]; sM2[i] = s / (nb.length + 1); }
   for (let i = 0; i < N; i++) {
     const h = heights[i]; let c;
-    if (water[i]) { c = tmpC.copy(CL.sea).lerp(CL.deep, .35 + .2 * Math.sin(tm * .002 + i)); if (ice[i]) c.copy(CL.ice); else if (H[i] > 40) c.lerp(CL.glow, Math.min(.7, (H[i] - 40) / 60)); }
+    if (water[i]) { const t = Math.min(1, wDepth[i] / 5); c = tmpC.copy(CL.shallow).lerp(CL.deep, .2 + .8 * t); if (ice[i]) c.copy(CL.ice); else if (H[i] > 40) c.lerp(CL.glow, Math.min(.7, (H[i] - 40) / 60)); }
     else if (burn[i] > 0) c = tmpC.copy(CL.lava).lerp(CL.glow, Math.random() * .5);
     else if (burned[i]) c = tmpC.copy(CL.char);
     else if (ice[i]) c = tmpC.copy(CL.ice).lerp(CL.snow, .4);
@@ -380,13 +393,11 @@ function updateColors(tm = 0) {
       c.lerp(CL.sand, sandW[i] * (1 - ss(1.3, 2.3, h)));
       if (H[i] > 45) c.lerp(CL.lava, Math.min(.55, (H[i] - 45) / 90));
       else if (H[i] < 12) c.lerp(CL.ice, .45);
+      if (shore[i]) c.lerp(CL.foam, .4 * Math.max(0, Math.sin(tm * .004 - i * .9)));
     }
-    fcol[i * 3] = c.r; fcol[i * 3 + 1] = c.g; fcol[i * 3 + 2] = c.b;
+    pcol[i * 3] = c.r; pcol[i * 3 + 1] = c.g; pcol[i * 3 + 2] = c.b;
   }
-  const sr = new Float32Array(CN), sg = new Float32Array(CN), sb = new Float32Array(CN), sc = new Uint16Array(CN);
-  for (let i = 0; i < N; i++) { const j = cmap[i]; sr[j] += fcol[i * 3]; sg[j] += fcol[i * 3 + 1]; sb[j] += fcol[i * 3 + 2]; sc[j]++; }
-  for (let j = 0; j < CN; j++) { if (cWater[j]) { tmpC.copy(CL.sea).lerp(CL.deep, .3 + .15 * Math.sin(tm * .002 + j)); if (cEdge[j]) tmpC.lerp(glowC, .45 + .2 * Math.sin(tm * .003 + j * 1.7)); vox.setColorAt(j, tmpC); } else vox.setColorAt(j, tmpC.setRGB(sr[j] / sc[j], sg[j] / sc[j], sb[j] / sc[j])); }
-  vox.instanceColor.needsUpdate = true;
+  geo.attributes.color.needsUpdate = true;
 }
 
 // ---------- main loop
@@ -466,7 +477,8 @@ function frame(now) {
     camPos.copy(sDir).multiplyScalar(R + 62).addScaledVector(fwd, -24);
     camera.position.lerp(camPos, Math.min(1, dt * 3)); camera.up.lerp(fwd, Math.min(1, dt * 3)).normalize(); camera.lookAt(camTarget);
   }
-  composer.render();
+  oceanT.value = now;
+  if (postOn) { fin.uniforms.uTime.value = now; composer.render(); } else renderer.render(scene, camera);
 }
 requestAnimationFrame(frame);
 let titleOn = true;
@@ -475,7 +487,7 @@ addEventListener('keydown', (e) => { if (titleOn && !e.metaKey && !e.ctrlKey) be
 $('title').addEventListener('pointerdown', begin);
 $('press').textContent = '불러오는 중…';
 populate().then(() => { updateColors(0); window.__ready = true; $('press').textContent = ('ontouchstart' in window) ? '화면을 터치하세요' : '아무 키나 누르세요'; });
-window.__dbg = { get waterN(){ let a=0; for (let i=0;i<N;i++) a+=water[i]; return a; }, get cWaterN(){ let a=0; for (let j=0;j<CN;j++) a+=cWater[j]; return a; }, CN, N, get hmin(){ return Math.min(...heights); }, tp(i){ const q=Q[i]; sDir.copy(q.dir); sCell=q.cell; sHead.set(0,1,0).addScaledVector(sDir,-sDir.y).normalize(); }, get energy(){return energy}, camera, sun, planet, hemi, Q, H, M, W, burn, get sCell() { return sCell; }, nbr, dirs, setStarted: () => begin(), begin };
+window.__dbg = { get waterN(){ let a=0; for (let i=0;i<N;i++) a+=water[i]; return a; }, N, get hmin(){ return Math.min(...heights); }, tp(i){ const q=Q[i]; sDir.copy(q.dir); sCell=q.cell; sHead.set(0,1,0).addScaledVector(sDir,-sDir.y).normalize(); }, get energy(){return energy}, camera, sun, planet, hemi, Q, H, M, W, burn, get sCell() { return sCell; }, nbr, dirs, setStarted: () => begin(), begin };
 
 // ---------- run summary / meta progression
 const UPS = { energy: ['불씨 용량 +20', '시작 에너지와 최대치'], reach: ['열 범위/세기', '불어넣기 범위 +1칸(2단계부터), 세기 +15%'], regen: ['불씨 회복', '화덕/불 위에서 회복 +25%'] };
