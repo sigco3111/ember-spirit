@@ -296,8 +296,29 @@ const joy = $('joy'), knob = joy.firstElementChild; let joyId = null;
 joy.addEventListener('pointerdown', (e) => { joyId = e.pointerId; joy.setPointerCapture(e.pointerId); mv(e); });
 joy.addEventListener('pointermove', (e) => { if (e.pointerId === joyId) mv(e); });
 joy.addEventListener('pointerup', () => { joyId = null; touch.x = touch.y = 0; knob.style.left = knob.style.top = '40px'; });
-function mv(e) { const r = joy.getBoundingClientRect(); let x = (e.clientX - r.left - 60) / 50, y = (e.clientY - r.top - 60) / 50; const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; } touch.x = x; touch.y = -y; knob.style.left = 40 + x * 40 + 'px'; knob.style.top = 40 + y * 40 + 'px'; }
+function mv(e) { orbit.on = false; const r = joy.getBoundingClientRect(); let x = (e.clientX - r.left - 60) / 50, y = (e.clientY - r.top - 60) / 50; const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; } touch.x = x; touch.y = -y; knob.style.left = 40 + x * 40 + 'px'; knob.style.top = 40 + y * 40 + 'px'; }
 [['bH', 'H'], ['bC', 'C'], ['bW', 'W']].forEach(([id, k]) => { const b = $(id); b.addEventListener('pointerdown', () => { touch[k] = true; }); ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => b.addEventListener(ev, () => { touch[k] = false; })); });
+
+// ---------- free orbit camera: drag to rotate the planet view, wheel/pinch to zoom, movement keys / button / joystick returns to spirit-follow
+const orbit = { on: false, yaw: 0, pitch: .5, dist: R + 70 };
+const initOrbit = () => { const p = camera.position; orbit.dist = Math.max(R + 22, Math.min(R + 190, p.length())); orbit.yaw = Math.atan2(p.x, p.z); orbit.pitch = Math.asin(Math.max(-1, Math.min(1, p.y / p.length()))); };
+const cvs = renderer.domElement; cvs.style.touchAction = 'none';
+const ptrs = new Map(); let pinchD = 0;
+cvs.addEventListener('pointerdown', (e) => { if (!started) return; cvs.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]); if (!orbit.on) initOrbit(); orbit.on = true; });
+cvs.addEventListener('pointermove', (e) => {
+  if (!ptrs.has(e.pointerId)) return;
+  const [px, py] = ptrs.get(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+  if (ptrs.size === 1) { orbit.yaw -= (e.clientX - px) * .006; orbit.pitch = Math.max(-1.25, Math.min(1.25, orbit.pitch + (e.clientY - py) * .006)); }
+  else if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinchD > 0 && d > 0) orbit.dist = Math.max(R + 22, Math.min(R + 190, orbit.dist * pinchD / d)); pinchD = d; }
+});
+const ptrEnd = (e) => { ptrs.delete(e.pointerId); pinchD = 0; };
+cvs.addEventListener('pointerup', ptrEnd); cvs.addEventListener('pointercancel', ptrEnd);
+cvs.addEventListener('wheel', (e) => { if (!started) return; e.preventDefault(); if (!orbit.on) initOrbit(); orbit.on = true; orbit.dist = Math.max(R + 22, Math.min(R + 190, orbit.dist * (1 + e.deltaY * .0011))); }, { passive: false });
+const exitOrbit = () => { orbit.on = false; };
+addEventListener('keydown', (e) => { if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyE', 'ShiftLeft', 'ShiftRight'].includes(e.code)) exitOrbit(); });
+const camBtn = $('cambtn');
+const syncCamBtn = () => { camBtn.textContent = orbit.on ? '🔥 정령 시점으로' : '🌐 행성 돌려보기'; };
+camBtn.addEventListener('click', () => { if (orbit.on) orbit.on = false; else { initOrbit(); orbit.on = true; } syncCamBtn(); });
 
 // ---------- audio
 let actx = null, muted = false; const aud = {};
@@ -500,12 +521,17 @@ function frame(now) {
   // camera
   if (!started) {
     const a = now * .00007; camPos.set(Math.cos(a) * 130, 42 + Math.sin(a * 1.7) * 15, Math.sin(a) * 130); camera.position.lerp(camPos, Math.min(1, dt * 2)); camera.up.set(0, 1, 0); camera.lookAt(0, 0, 0);
+  } else if (orbit.on) {
+    const cp = Math.cos(orbit.pitch), sp = Math.sin(orbit.pitch);
+    camPos.set(Math.sin(orbit.yaw) * cp, sp, Math.cos(orbit.yaw) * cp).multiplyScalar(orbit.dist);
+    camera.position.lerp(camPos, Math.min(1, dt * 6)); camera.up.set(0, 1, 0); camera.lookAt(0, 0, 0);
   } else {
     up.copy(sDir); fwd.copy(sHead);
     camTarget.copy(sDir).multiplyScalar(R * .45).addScaledVector(fwd, 5);
     camPos.copy(sDir).multiplyScalar(R + 62).addScaledVector(fwd, -24);
     camera.position.lerp(camPos, Math.min(1, dt * 3)); camera.up.lerp(fwd, Math.min(1, dt * 3)).normalize(); camera.lookAt(camTarget);
   }
+  if (camBtn && camBtn.dataset.s !== String(orbit.on)) { camBtn.dataset.s = String(orbit.on); syncCamBtn(); }
   oceanT.value = now;
   if (postOn) { fin.uniforms.uTime.value = now; composer.render(); } else renderer.render(scene, camera);
 }

@@ -33,6 +33,7 @@ canvas{display:block}
 #joy{position:absolute;left:24px;bottom:28px;width:120px;height:120px;border-radius:60px;background:#fff2;touch-action:none}
 #joy i{position:absolute;left:40px;top:40px;width:40px;height:40px;border-radius:20px;background:#ffb34799}
 .tb{position:absolute;right:20px;width:68px;height:68px;border-radius:34px;background:#ff8a3d88;border:2px solid #ffd27a;color:#fff;font-size:15px;font-weight:700;display:flex;align-items:center;justify-content:center;touch-action:none;user-select:none}
+#cambtn{position:fixed;right:12px;bottom:60px;z-index:4;padding:8px 12px;font-size:13px;border-radius:10px;border:1px solid #ffffff44;background:#0a0614aa;color:#fff4e0;cursor:pointer;font-family:inherit}
 #credits{position:fixed;right:8px;bottom:5px;font-size:10px;opacity:.5;pointer-events:none}
 </style></head><body>
 <div id="vig"></div>
@@ -41,7 +42,8 @@ canvas{display:block}
 <div style="opacity:.85">열 <b id="th">0</b> · 습기 <b id="tm">0</b> · 바람 <b id="tw">0</b></div></div>
 <div id="card" class="pill"></div>
 <div id="msg"></div>
-<div id="keys"><span>W</span><span>A</span><span>S</span><span>D</span><span class="w">Space 열</span><span>E 식힘</span><span>Shift 돌풍</span></div>
+<div id="keys"><span>W</span><span>A</span><span>S</span><span>D</span><span class="w">Space 열</span><span>E 식힘</span><span>Shift 돌풍</span><span>드래그 회전</span><span>휠 줌</span></div>
+<button id="cambtn">🌐 행성 돌려보기</button>
 <div id="title"><h1>불씨 정령</h1><div class="sub">얼어 가는 작은 행성, 마지막 불씨가 되어 마을을 깨우세요</div><div class="meta" id="meta"></div></div>
 <div id="press">아무 키나 누르세요</div>
 <div id="touch"><div id="joy"><i></i></div>
