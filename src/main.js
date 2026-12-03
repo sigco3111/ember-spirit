@@ -304,7 +304,7 @@ const orbit = { on: false, yaw: 0, pitch: .5, dist: R + 70 };
 const initOrbit = () => { const p = camera.position; orbit.dist = Math.max(R + 22, Math.min(R + 190, p.length())); orbit.yaw = Math.atan2(p.x, p.z); orbit.pitch = Math.asin(Math.max(-1, Math.min(1, p.y / p.length()))); };
 const cvs = renderer.domElement; cvs.style.touchAction = 'none';
 const ptrs = new Map(); let pinchD = 0;
-cvs.addEventListener('pointerdown', (e) => { if (!started) return; cvs.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]); if (!orbit.on) initOrbit(); orbit.on = true; });
+cvs.addEventListener('pointerdown', (e) => { if (!started) return; try { cvs.setPointerCapture(e.pointerId); } catch (err) {} ptrs.set(e.pointerId, [e.clientX, e.clientY]); if (!orbit.on) initOrbit(); orbit.on = true; });
 cvs.addEventListener('pointermove', (e) => {
   if (!ptrs.has(e.pointerId)) return;
   const [px, py] = ptrs.get(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]);
