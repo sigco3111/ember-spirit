@@ -429,44 +429,30 @@ function blip() { if (!actx || !aud.fb || muted) return; const s = actx.createBu
 let treesBurned = 0, energySpent = 0, started = false, tSim = 0, acc = 0, clock = 0, burningCount = 0, steamTotal = 0, finished = false, msgT = 0;
 function say(t, d = 3) { const m = $('msg'); m.textContent = t; m.style.opacity = 1; msgT = d; }
 
-// ---------- ending: the giant flower blooms at the planet's crown
+// ---------- ending: soft glow + closing card
 let ending = null;
 let breedT = 0;
 let saveT = 0;
 let stepT = 0;
-function startEnding() {
-  say('🌸 12개 지역 모두 복원! 대왕 꽃이 피어납니다!', 6);
-  const dir = new THREE.Vector3(0, 1, 0);
-  const g = new THREE.Group();
-  const stemM = new THREE.MeshStandardMaterial({ color: 0x3f8a3a, roughness: .8 });
-  const stem = new THREE.Mesh(new THREE.CylinderGeometry(.7, 1.5, 30, 10), stemM); stem.position.y = 15; g.add(stem);
-  for (let i = 0; i < 5; i++) { const lf = new THREE.Mesh(new THREE.SphereGeometry(2.2, 10, 8), stemM); lf.scale.set(1.8, .35, .9); const an = i / 5 * Math.PI * 2 + .6; lf.position.set(Math.cos(an) * 2.6, 6 + i * 4.4, Math.sin(an) * 2.6); lf.rotation.y = -an; g.add(lf); }
-  const heart = new THREE.Mesh(new THREE.SphereGeometry(3.4, 18, 14), new THREE.MeshStandardMaterial({ color: 0xffc93c, emissive: 0xa06800, emissiveIntensity: .55, roughness: .55 }));
-  heart.position.y = 31; g.add(heart);
-  const petals = [];
-  for (let i = 0; i < 9; i++) {
-    const p = new THREE.Mesh(new THREE.SphereGeometry(3.1, 14, 10), new THREE.MeshStandardMaterial({ color: 0xff7ab8, emissive: 0x61122f, emissiveIntensity: .4, roughness: .5 }));
-    p.scale.set(1.7, .55, 1); const an = i / 9 * Math.PI * 2; p.userData.an = an;
-    p.position.set(Math.cos(an) * 2.2, 31.8, Math.sin(an) * 2.2); p.rotation.y = -an;
-    g.add(p); petals.push(p);
-  }
-  const glowL = new THREE.PointLight(0xffb0d0, 60, 90); glowL.position.y = 34; g.add(glowL);
-  g.position.copy(dir).multiplyScalar(R + qheight(nearest(dir)));
-  g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-  g.scale.setScalar(.01); scene.add(g);
-  ending = { g, petals, t: 0 };
+let glow = 0;
+function startEnding(silent) {
+  ending = { t: silent ? 99 : 0, card: !!silent };
+  if (silent) { glow = 1; return; }
+  say('🌸 12개 지역 모두 복원! 행성이 되살아났어요', 6);
   blip();
 }
+function showEndCard() {
+  const m = Math.max(1, Math.round(clock / 60));
+  $('ecStats').innerHTML = `⏱ 걸린 시간 약 ${m}분<br>🌱 지금 자라는 식물 ${plants.length}그루<br>🐾 정착한 동물 ${animals.length}마리`;
+  $('endcard').style.display = 'flex';
+}
+$('ecKeep').onclick = () => { $('endcard').style.display = 'none'; };
+$('ecNew').onclick = () => { localStorage.removeItem(RUN_KEY); location.search = daily ? '' : location.search; if (!daily) location.reload(); };
 function updateEnding(dt) {
   if (!ending) return;
-  ending.t += dt;
-  const k = Math.min(1, ending.t / 5);
-  const e = 1 - Math.pow(1 - k, 3);
-  ending.g.scale.setScalar(.01 + e * .99);
-  const open = Math.min(1, Math.max(0, (ending.t - 2) / 4));
-  for (const p of ending.petals) { const r = 2.2 + open * 4.4; p.position.set(Math.cos(p.userData.an) * r, 31.8 + open * .8, Math.sin(p.userData.an) * r); p.rotation.x = open * .9; }
-  if (Math.random() < .5) { const d = new THREE.Vector3(0, 1, 0); emit(d.clone().multiplyScalar(R + 30 + Math.random() * 8).add(new THREE.Vector3().randomDirection().multiplyScalar(7)), new THREE.Vector3().randomDirection().multiplyScalar(2.2), [1, .55 + Math.random() * .3, .75], 2.2); }
-  if (ending.t > 5.5 && !ending.said) { ending.said = true; say('🌏 대왕 꽃이 만개했어요! 행성이 완전히 되살아났습니다', 10); }
+  ending.t += dt; glow = Math.min(1, glow + dt / 4);
+  if (ending.t < 8 && Math.random() < .6) { const d = new THREE.Vector3().randomDirection(); emit(d.clone().multiplyScalar(R + 4 + Math.random() * 6), d.clone().multiplyScalar(1.5 + Math.random() * 1.5), [1, .85 + Math.random() * .1, .6], 2.6); }
+  if (ending.t > 4 && !ending.card) { ending.card = true; showEndCard(); }
 }
 const BONUS_TXT = { fast: '해금 후 90초 안에', clean: '나무를 태우지 않고', frugal: '불씨를 아껴서' };
 // per-errand themed effects: w = while progressing (rate particles/sec), d = completion burst
@@ -1064,7 +1050,7 @@ function frame(now) {
       const prog = Q.reduce((s, q) => s + (q.done ? 1 : Math.min(.99, (q.lifeAvg || 0) / .5)), 0) / 12;
       scene.background.copy(SKY_DEAD).lerp(SKY_ALIVE, prog);
       stars.material.opacity = .9 - prog * .55;
-      bloom.strength = .3 + prog * .15; }
+      bloom.strength = .3 + prog * .15 + glow * .2; }
     // props: scale burning trees
     for (const p of props) { if (burn[p.cell] > 0 && Math.random() < .2) emit(dirs[p.cell].clone().multiplyScalar(R + qheight(p.cell) + 3), dirs[p.cell].clone().multiplyScalar(4 + Math.random() * 3).add(windDir.clone().multiplyScalar(2)), [1, .4 + Math.random() * .3, .1], 1.1); }
     for (let i = 0; i < N; i += 7) if (steam[i] > 25 && Math.random() < .15) emit(dirs[i].clone().multiplyScalar(R + qheight(i) + 1), dirs[i].clone().multiplyScalar(3), [.85, .85, .9], 1.6);
@@ -1153,15 +1139,11 @@ async function restoreRun() {
   for (const q of Q) { q.done = sv.done.includes(q.id); q.hinted = sv.hinted.includes(q.id); }
   clock = sv.clock || 0; tSim = sv.tSim || 0;
   if (sv.sCell != null && dirs[sv.sCell]) { sDir.copy(dirs[sv.sCell]); sCell = sv.sCell; sHead.set(0, 1, 0).addScaledVector(sDir, -sDir.y).normalize(); }
-  if (sv.finished) {
-    finished = true; startEnding();
-    ending.t = 99; ending.said = true; ending.g.scale.setScalar(1);
-    for (const p of ending.petals) { const r = 2.2 + 4.4; p.position.set(Math.cos(p.userData.an) * r, 31.8 + .8, Math.sin(p.userData.an) * r); p.rotation.x = .9; }
-  }
+  if (sv.finished) { finished = true; startEnding(true); }
 }
 let runSaveRestored = false;
 populate().then(async () => { await restoreRun(); updateColors(0); window.__ready = true; $('press').textContent = ('ontouchstart' in window) ? '화면을 터치하세요' : '아무 키나 누르세요'; });
-window.__dbg = { THREE, R, rawH, Q, spirit, camera, scene, visitMarks, get actInfo() { return curAct ? { t: curAct.t, c: curAct.c.toString(16), icon: curAct.icon } : null; }, life, plants, carry, pond, biomeOf, water, heights, animals, spawnAnimal, spawnPlant, plantAt, ghost, saveRun, get restored(){ return runSaveRestored; }, get ending(){ return ending; }, act: () => doAction(), tick(sec){ for (let k = 0; k < sec * 10; k++) updateEco(.1); }, get curA(){ return curA; }, get actT(){ return actT; }, get clipT(){ return curA && clips[curA] ? clips[curA].time : -1; }, get anims(){ return Object.keys(clips); }, get mixerOn(){ return !!mixer; }, get wizErr(){ return window.__wizErr || null; }, get wizN(){ return g_animN; }, eco: () => lastEco, M, tpCell(i){ sDir.copy(dirs[i]); sCell = i; sHead.set(0, 1, 0).addScaledVector(sDir, -sDir.y).normalize(); }, get orbit(){ return { on: orbit.on, yaw: orbit.yaw, pitch: orbit.pitch, dist: orbit.dist }; }, get waterN(){ let a=0; for (let i=0;i<N;i++) a+=water[i]; return a; }, N, get hmin(){ return Math.min(...heights); }, tp(i){ const q=Q[i]; sDir.copy(q.dir); sCell=q.cell; sHead.set(0,1,0).addScaledVector(sDir,-sDir.y).normalize(); }, get energy(){return energy}, camera, renderer, scene, sun, planet, hemi, Q, H, M, W, burn, get sCell() { return sCell; }, nbr, dirs, setStarted: () => begin(), begin };
+window.__dbg = { endNow() { finished = true; startEnding(); saveRun(); }, THREE, R, rawH, Q, spirit, camera, scene, visitMarks, get actInfo() { return curAct ? { t: curAct.t, c: curAct.c.toString(16), icon: curAct.icon } : null; }, life, plants, carry, pond, biomeOf, water, heights, animals, spawnAnimal, spawnPlant, plantAt, ghost, saveRun, get restored(){ return runSaveRestored; }, get ending(){ return ending; }, act: () => doAction(), tick(sec){ for (let k = 0; k < sec * 10; k++) updateEco(.1); }, get curA(){ return curA; }, get actT(){ return actT; }, get clipT(){ return curA && clips[curA] ? clips[curA].time : -1; }, get anims(){ return Object.keys(clips); }, get mixerOn(){ return !!mixer; }, get wizErr(){ return window.__wizErr || null; }, get wizN(){ return g_animN; }, eco: () => lastEco, M, tpCell(i){ sDir.copy(dirs[i]); sCell = i; sHead.set(0, 1, 0).addScaledVector(sDir, -sDir.y).normalize(); }, get orbit(){ return { on: orbit.on, yaw: orbit.yaw, pitch: orbit.pitch, dist: orbit.dist }; }, get waterN(){ let a=0; for (let i=0;i<N;i++) a+=water[i]; return a; }, N, get hmin(){ return Math.min(...heights); }, tp(i){ const q=Q[i]; sDir.copy(q.dir); sCell=q.cell; sHead.set(0,1,0).addScaledVector(sDir,-sDir.y).normalize(); }, get energy(){return energy}, camera, renderer, scene, sun, planet, hemi, Q, H, M, W, burn, get sCell() { return sCell; }, nbr, dirs, setStarted: () => begin(), begin };
 
 // ---------- run summary / meta progression
 const UPS = { energy: ['불씨 용량 +20', '시작 에너지와 최대치'], reach: ['열 범위/세기', '불어넣기 범위 +1칸(2단계부터), 세기 +15%'], regen: ['불씨 회복', '화덕/불 위에서 회복 +25%'] };
@@ -1189,4 +1171,4 @@ function showSummary() {
   render(); document.body.appendChild(box);
 }
 // title: show active meta
-(() => { $('meta').innerHTML = `12개 지역에 식물을 되살리고 동물을 정착시켜 대왕 꽃을 피우세요${daily ? '<br>오늘의 행성 (모두 같은 지형)' : ''}`; const d = document.createElement('button'); d.id = 'dbtn'; d.style.cssText = 'position:static;transform:none;margin-top:12px;font-size:12px;padding:6px 14px;border-radius:16px;border:1px solid #ffffff55;background:#ffffff1a;color:#fff;font-family:inherit'; d.textContent = daily ? '무작위 행성으로' : '오늘의 행성으로'; d.onclick = (e) => { e.stopPropagation(); location.search = daily ? '' : '?daily=1'; }; $('title').appendChild(d); if (runSave) { const rb = document.createElement('button'); rb.id = 'dbtn'; rb.style.cssText = d.style.cssText; rb.textContent = '처음부터 (저장 삭제)'; rb.onclick = (e) => { e.stopPropagation(); localStorage.removeItem(RUN_KEY); location.search = location.search; }; $('title').appendChild(rb); } const isTouch = 'ontouchstart' in window; $('keys').style.display = isTouch ? 'none' : 'flex'; if (!isTouch) $('press').style.bottom = '12vh'; })();
+(() => { $('meta').innerHTML = `12개 지역에 식물을 되살리고 동물을 정착시켜 행성을 되살리세요${daily ? '<br>오늘의 행성 (모두 같은 지형)' : ''}`; const d = document.createElement('button'); d.id = 'dbtn'; d.style.cssText = 'position:static;transform:none;margin-top:12px;font-size:12px;padding:6px 14px;border-radius:16px;border:1px solid #ffffff55;background:#ffffff1a;color:#fff;font-family:inherit'; d.textContent = daily ? '무작위 행성으로' : '오늘의 행성으로'; d.onclick = (e) => { e.stopPropagation(); location.search = daily ? '' : '?daily=1'; }; $('title').appendChild(d); if (runSave) { const rb = document.createElement('button'); rb.id = 'dbtn'; rb.style.cssText = d.style.cssText; rb.textContent = '처음부터 (저장 삭제)'; rb.onclick = (e) => { e.stopPropagation(); localStorage.removeItem(RUN_KEY); location.search = location.search; }; $('title').appendChild(rb); } const isTouch = 'ontouchstart' in window; $('keys').style.display = isTouch ? 'none' : 'flex'; if (!isTouch) $('press').style.bottom = '12vh'; })();

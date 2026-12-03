@@ -18,7 +18,7 @@ canvas{display:block}
 #card small{opacity:.85;display:block}
 #bars{position:fixed;right:12px;top:12px;width:170px;padding:8px 14px;font-size:12px}
 .bar{height:9px;background:#0007;border-radius:5px;margin:3px 0 6px;overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,#e8641e,#f0c070)}
-#msg{position:fixed;left:50%;top:13%;transform:translateX(-50%);font-size:20px;font-weight:700;text-align:center;text-shadow:0 2px 10px #000,0 0 18px #ff8a3d88;pointer-events:none;transition:opacity .6s;max-width:86vw}
+#endcard{position:fixed;inset:0;display:none;align-items:center;justify-content:center;z-index:50;background:#0006}#endcard>div{background:#1b2a3acc;border:1px solid #ffffff44;border-radius:18px;padding:22px 26px;text-align:center;max-width:84vw;backdrop-filter:blur(6px)}#endcard h2{margin:0 0 10px;font-size:20px}#ecStats{line-height:1.8;font-size:15px;margin-bottom:14px}#endcard button{font-family:inherit;font-size:14px;padding:8px 16px;margin:4px;border-radius:16px;border:1px solid #ffffff55;background:#ffffff22;color:#fff}#msg{position:fixed;left:50%;top:13%;transform:translateX(-50%);font-size:20px;font-weight:700;text-align:center;text-shadow:0 2px 10px #000,0 0 18px #ff8a3d88;pointer-events:none;transition:opacity .6s;max-width:86vw}
 #keys{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);display:flex;gap:8px;align-items:center;font-size:12px;pointer-events:none}
 #keys span{background:#ffffffee;color:#2a1a30;padding:6px 11px;border-radius:9px;font-weight:700;box-shadow:0 3px 0 #b9a8c8}
 #keys span.w{padding:6px 26px}
@@ -58,7 +58,7 @@ canvas{display:block}
 <div id="bars" class="pill"><div>🌱 생태계 <b id="en"></b>%</div><div class="bar"><i id="enb" style="width:0%;height:100%;background:linear-gradient(90deg,#3f9e4f,#9fe6a0)"></i></div>
 <div style="opacity:.9" id="carry">🎒 비어 있음</div></div>
 <div id="card" class="pill"></div>
-<div id="msg"></div>
+<div id="msg"></div><div id="endcard"><div><h2>🌏 행성이 되살아났어요</h2><div id="ecStats"></div><button id="ecKeep">계속 놀기</button><button id="ecNew">새 행성으로</button></div></div>
 <div id="keys"><span>W</span><span>A</span><span>S</span><span>D</span><span class="w">Space 줍기/놓기</span><span>🌐 버튼 후 드래그 회전</span><span>휠 줌</span></div>
 <button id="cambtn">🌐 행성 돌려보기</button>
 <div id="title"><h1>가든 플래닛</h1><div class="sub">메마른 작은 행성, 생명을 옮겨 담아 생태계를 다시 채우세요</div><div class="meta" id="meta"></div></div>
