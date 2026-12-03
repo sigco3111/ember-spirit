@@ -259,17 +259,29 @@ for (let i = 0; i < 5; i++) { const f = new THREE.Sprite(flameMat(i % 2 ? 0xff7a
 const eyeM = new THREE.MeshBasicMaterial({ color: 0x2a1000 }), shine = new THREE.MeshBasicMaterial({ color: 0xffffff });
 for (const sx of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(.3, 12, 8), eyeM); e.position.set(sx * .62, .25, 1.35); e.scale.set(1, 1.35, .6); const sh = new THREE.Mesh(new THREE.SphereGeometry(.1, 8, 6), shine); sh.position.set(sx * .62 + .08, .45, 1.5); spirit.add(e, sh); }
 spirit.add(core, halo); spirit.scale.setScalar(1.6); scene.add(spirit);
-// Quaternius Fireball (CC0) as the spirit body when it loads; procedural core is the fallback
-let fb = null, fbBase = 1;
-new GLTFLoader().load('./models/fireball.glb', (g) => {
-  const m = g.scene; let flame = null;
-  m.traverse((x) => { if (x.isMesh) { if (x.material && x.material.name === 'Atlas_Unlit') x.visible = false; else { flame = x; if (x.material.emissive) { x.material.emissive = new THREE.Color(0xff5a10); x.material.emissiveIntensity = .25; } } } });
-  if (!flame) return;
-  const bb = new THREE.Box3().setFromObject(flame); const size = bb.getSize(new THREE.Vector3());
-  fbBase = 3.0 / (size.y || 1); m.scale.setScalar(fbBase);
-  const bb2 = new THREE.Box3().setFromObject(flame); m.position.sub(bb2.getCenter(new THREE.Vector3()));
-  spirit.add(m); fb = m; core.visible = false;
+// Quaternius Animated Wizard (CC0) as the player character; procedural core is the fallback until it loads
+let wiz = null, mixer = null, curA = null, actT = 0; const clips = {};
+new GLTFLoader().load('./models/wizard.glb', (g) => {
+  const m = g.scene;
+  m.traverse((x) => { if (x.isMesh) x.frustumCulled = false; });
+  const bb = new THREE.Box3().setFromObject(m); const size = bb.getSize(new THREE.Vector3());
+  m.scale.setScalar(3.4 / (size.y || 1));
+  const bb2 = new THREE.Box3().setFromObject(m); m.position.y -= bb2.min.y;
+  for (const ch of [...spirit.children]) ch.visible = false;
+  spirit.add(m); wiz = m;
+  mixer = new THREE.AnimationMixer(m);
+  for (const c of g.animations) clips[c.name] = mixer.clipAction(c);
+  playA('Idle');
 }, undefined, () => {});
+function playA(name, once = false) {
+  if (!mixer || !clips[name]) return;
+  if (curA === name && !once) return;
+  const a = clips[name];
+  a.reset(); a.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, Infinity); a.clampWhenFinished = once; a.enabled = true;
+  if (curA && clips[curA] && clips[curA] !== a) a.crossFadeFrom(clips[curA], .18, false);
+  a.play(); curA = name;
+  if (once) actT = a.getClip().duration * .92;
+}
 let sDir = new THREE.Vector3(0, 0, 1), sHead = new THREE.Vector3(0, 1, 0), sCell = nearest(sDir), energy = MAXE;
 
 // ---------- particles
@@ -441,6 +453,7 @@ function doAction() {
   say('가져갈 게 없어요. 물가·식물·씨앗 근처로 가 보세요', 2.5); return;
 }
 function pickupItem(pk) {
+  playA('PickUp', true);
   if (pk.kind === 'water') {
     carry.push({ type: 'water' }); say('💧 물을 담았어요 (' + carry.length + '/3)', 1.6);
     emit(spirit.position, sDir.clone().multiplyScalar(3), [.4, .75, 1], .8);
@@ -459,6 +472,7 @@ function placeItem() {
   if (idx < 0) idx = carry.findIndex((c) => c.type !== 'water');
   if (idx < 0) idx = 0;
   const it = carry.splice(idx, 1)[0];
+  playA('Spell1', true);
   if (it.type === 'water') {
     for (const c of cellsNear(sCell, 2)) M[c] = Math.min(90, M[c] + 55);
     M[sCell] = 90;
@@ -613,13 +627,20 @@ function frame(now) {
     if (aud.fire && aud.wind && aud.rain) { const v = Math.min(.6, burningCount * .03); aud.fire.g.gain.value = muted ? 0 : v; aud.wind.g.gain.value = muted ? 0 : Math.min(.4, W[sCell] / 200); aud.rain.g.gain.value = muted ? 0 : Math.min(.25, steamTotal / 3000); }
   }
   // spirit visuals
-  const alt = R + qheight(sCell) + 3 + Math.sin(now * .004) * .3;
+  const alt = R + qheight(sCell) + (wiz ? .15 : 3 + Math.sin(now * .004) * .3);
   spirit.position.copy(sDir).multiplyScalar(alt);
-  const s = .85 + energy / MAXE * .4 + Math.sin(now * .012) * .05; core.scale.setScalar(s); if (fb) fb.scale.setScalar(fbBase * s); halo.scale.setScalar(s * (1 + Math.sin(now * .02) * .08));
+  if (!wiz) {
+    const s = .85 + energy / MAXE * .4 + Math.sin(now * .012) * .05; core.scale.setScalar(s); halo.scale.setScalar(s * (1 + Math.sin(now * .02) * .08));
+    flames.forEach((f, i) => { const t = now * .006 + f.userData.ph; const k = (.55 + energy / MAXE * .6); f.position.set(Math.sin(t * 1.7 + i) * .7, 1.2 + i * .35 + Math.sin(t) * .25, -.6 - i * .45); f.scale.setScalar((2.0 - i * .2) * k * (1 + Math.sin(t * 2.3) * .12)); f.material.opacity = .3 + .16 * Math.sin(t * 3 + i); });
+    core.material.emissive.setHSL(.065 + energy / MAXE * .025, 1, .48 + Math.sin(now * .01) * .05);
+  }
   { const z = sHead.clone(), y = sDir.clone(), x = new THREE.Vector3().crossVectors(y, z).normalize(); spirit.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)); }
-  flames.forEach((f, i) => { const t = now * .006 + f.userData.ph; const k = (.55 + energy / MAXE * .6); f.position.set(Math.sin(t * 1.7 + i) * .7, 1.2 + i * .35 + Math.sin(t) * .25, -.6 - i * .45); f.scale.setScalar((2.0 - i * .2) * k * (1 + Math.sin(t * 2.3) * .12)); f.material.opacity = .3 + .16 * Math.sin(t * 3 + i); });
-  core.material.emissive.setHSL(.065 + energy / MAXE * .025, 1, .48 + Math.sin(now * .01) * .05);
-  spiritLight.position.copy(spirit.position); spiritLight.intensity = 12 + energy * .32;
+  if (mixer) {
+    mixer.update(dt);
+    if (actT > 0) actT -= dt;
+    else { const sp = Math.abs(speed); playA(sp > .55 ? 'Run' : sp > .12 ? 'Walk' : 'Idle'); }
+  }
+  spiritLight.position.copy(spirit.position); spiritLight.intensity = wiz ? 4 : 12 + energy * .32;
   // sun cycle
   const ph = (started ? clock : 0) * .03 + 1.2; if (started) sun.position.set(Math.cos(ph) * 200, Math.sin(ph * .7) * 120 + 60, Math.sin(ph) * 200); else sun.position.copy(camera.position).multiplyScalar(1.6).add(new THREE.Vector3(60, 80, 0));
   const dayk = Math.max(0, Math.min(1, (sun.position.y + 20) / 120)); sun.intensity = 1.3 + dayk * 1.3; hemi.intensity = .6 + dayk * .55; 
@@ -647,8 +668,8 @@ function frame(now) {
     camera.position.lerp(camPos, Math.min(1, dt * 6)); camera.up.set(0, 1, 0); camera.lookAt(0, 0, 0);
   } else {
     up.copy(sDir); fwd.copy(sHead);
-    camTarget.copy(sDir).multiplyScalar(R * .45).addScaledVector(fwd, 5);
-    camPos.copy(sDir).multiplyScalar(R + 62).addScaledVector(fwd, -24);
+    camTarget.copy(sDir).multiplyScalar(R + 2).addScaledVector(fwd, 6);
+    camPos.copy(sDir).multiplyScalar(R + 13).addScaledVector(fwd, -11);
     camera.position.lerp(camPos, Math.min(1, dt * 3)); camera.up.lerp(fwd, Math.min(1, dt * 3)).normalize(); camera.lookAt(camTarget);
   }
   if (camBtn && camBtn.dataset.s !== String(orbit.on)) { camBtn.dataset.s = String(orbit.on); syncCamBtn(); }
