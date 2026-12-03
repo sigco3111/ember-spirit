@@ -692,17 +692,33 @@ function nearestPickup() {
 const BAG_W = 5, BAG_S = 5;
 const cnt = () => ({ w: carry.filter((c) => c.type === 'water').length, s: carry.filter((c) => c.type === 'seed' || c.type === 'plant').length, a: carry.filter((c) => c.type === 'animal').length });
 function canPick(pk) { const n = cnt(); if (pk.kind === 'water') return n.w < BAG_W; if (pk.kind === 'seed' || pk.kind === 'plant') return n.s < BAG_S; if (pk.kind === 'animal') return n.a < 1; return true; }
-function doAction() {
+// what will Space do right now? (drives both the action and the foot-disc color)
+function decideAction() {
   const pk = nearestPickup(); const n = cnt();
-  const canPlantHere = n.s > 0 && !water[sCell] && !pond[sCell] && !plantAt.has(sCell) && (M[sCell] >= 35 || n.w > 0);
+  const wetOk = M[sCell] >= 35 || n.w > 0;
+  const canPlantHere = n.s > 0 && !water[sCell] && !pond[sCell] && !plantAt.has(sCell) && wetOk;
   if (pk && canPick(pk)) {
-    if (pk.kind === 'water' && n.w === 0) { pickupItem(pk); return; }
-    if (canPlantHere && (pk.kind === 'water' || pk.kind === 'seed')) { placeItem(); return; }
-    pickupItem(pk); return;
+    if (pk.kind === 'water' && n.w === 0) return { t: 'pick', pk, c: 0x7fd0ff, icon: '🔵' };
+    if (canPlantHere && pk.kind === 'water') return { t: 'place', c: 0x9be37a, icon: '🟩' };
+    const col = pk.kind === 'water' ? 0x7fd0ff : pk.kind === 'seed' ? 0xffc36b : pk.kind === 'plant' ? 0xffb08a : pk.kind === 'animal' ? 0xf7a6d0 : 0xc3a6f7;
+    const icon = pk.kind === 'water' ? '🔵' : pk.kind === 'seed' || pk.kind === 'plant' ? '🟠' : pk.kind === 'animal' ? '💗' : '🟣';
+    return { t: 'pick', pk, c: col, icon };
   }
-  if (pk && !canPick(pk) && pk.kind === 'water' && !carry.length) return;
-  if (carry.length) { placeItem(); return; }
-  say('가져갈 게 없어요. 물가·식물·씨앗 근처로 가 보세요', 2.5); return;
+  if (pk && !canPick(pk) && pk.kind === 'water' && !carry.length) return { t: 'none' };
+  if (carry.length) {
+    const it = carry.find((c) => c.type !== 'water') || carry[0];
+    if (it.type === 'animal') return water[sCell] || pond[sCell] ? { t: 'place', c: 0xf29a8a, icon: '🔴' } : { t: 'place', c: 0xf7a6d0, icon: '💗' };
+    if (it.type === 'water') return M[sCell] >= 60 && !water[sCell] && !pond[sCell] && heights[sCell] >= .9 ? { t: 'place', c: 0xf29a8a, icon: '🔴' } : { t: 'place', c: 0x5fe0c8, icon: '🟢' };
+    if (!canPlantHere) return { t: 'place', c: 0xf29a8a, icon: '🔴' };
+    return { t: 'place', c: biomeOf(sCell) === it.biome ? 0x9be37a : 0xe8e07a, icon: '🟩' };
+  }
+  return { t: 'none' };
+}
+function doAction() {
+  const a = decideAction();
+  if (a.t === 'pick') { pickupItem(a.pk); return; }
+  if (a.t === 'place') { placeItem(); return; }
+  say('가져갈 게 없어요. 물가·식물·씨앗 근처로 가 보세요', 2.5);
 }
 function pickupItem(pk) {
   if (pk.kind === 'follow') {
@@ -761,13 +777,13 @@ function guide() {
   else if (hasP) { if (dry && hasW) { step = '💧 Space: 물을 주며 심기'; }
   else if (dry) { const wc = nearestCell((i) => !water[i] && !pond[i] && M[i] >= 40); if (wc >= 0 && dirs[wc].dot(sDir) > .9) { target = dirs[wc]; tname = '젖은 땅'; step = '젖은 땅(어두운 색)에 심으세요'; } else { target = nearW(); tname = '물가'; step = '물이 필요해요: 물가에서 💧 푼 뒤 오세요 (💧 들고 Space = 물주며 심기)'; } } else { target = nz ? nz.dir : null; tname = nz ? nz.name : ''; step = '촉촉한 땅이에요. Space로 심으세요 (초록 원 = 딱 맞음)'; } }
   else if (hasW) { target = nz ? nz.dir : null; tname = nz ? nz.name : ''; step = wetHere ? '여긴 이미 젖었어요. 옆의 갈색 마른 땅으로 이동하세요' : dry ? '마른 땅이에요! Space로 💧 뿌리세요' : '❗ ' + (nz ? nz.name : '지역') + ' 쪽 갈색 마른 땅으로 가서 뿌리세요'; }
-  else { const pk = started ? nearestPickup() : null; if (pk) { step = 'Space: ' + pk.label; } else { target = nearW(); tname = '물가'; step = '1) 파란 물가로 가서 💧 푸기 → 2) 갈색 땅에 뿌리기 → 3) 씨앗 심기'; } }
+  else { const pk = started ? nearestPickup() : null; if (pk) { step = 'Space: ' + pk.label; } else { target = nearW(); tname = '물가'; step = plants.filter((p) => p.stage === 2).length >= 3 ? '🌳 다 자란 식물이 3그루 이상 모인 곳엔 동물이 찾아와요. 계속 심어 보세요' : '1) 파란 물가로 가서 💧 푸기 → 2) 씨앗 심기 → 3) 식물이 자라면 동물이 찾아와요'; } }
   return { target, tname, step };
 }
 function renderGoal() {
   if (!started || finished) { goalEl.style.display = 'none'; return; }
   goalEl.style.display = 'flex';
-  const g = guide(); $('gtxt').textContent = g.step;
+  const g = guide(); const ic = curAct ? curAct.icon + ' ' : ''; $('gtxt').textContent = ic + g.step;
   const arr = $('garr');
   if (!g.target) { arr.style.display = 'none'; return g; }
   const ang = Math.acos(Math.max(-1, Math.min(1, g.target.dot(sDir)))) * R;
@@ -775,7 +791,7 @@ function renderGoal() {
   const a = g.target.clone().multiplyScalar(R + 4).project(camera), b = spirit.position.clone().project(camera);
   let dx = a.x - b.x, dy = a.y - b.y; if (a.z > 1) { dx = -dx; dy = -dy; }
   arr.style.display = 'inline-block'; arr.style.transform = 'rotate(' + (Math.atan2(dx, dy) * 180 / Math.PI - 90) + 'deg)';
-  $('gtxt').textContent = g.step + (g.tname ? ' · ' + g.tname + ' ' + Math.round(ang) + 'm' : '');
+  $('gtxt').textContent = ic + g.step + (g.tname ? ' · ' + g.tname + ' ' + Math.round(ang) + 'm' : '');
   return g;
 }
 function placeItem() {
@@ -877,6 +893,29 @@ function updateEco(dt) {
       if (nd === 12 && !finished) { finished = true; startEnding(); saveRun(); }
     }
   }
+  // wild visitors: a native animal is drawn to a cluster of grown plants that has no animal nearby
+  arriveT += dt;
+  if (arriveT > 20 && started && !finished) {
+    arriveT = 0;
+    if (animals.length < 30) {
+      const cands = [];
+      for (const p of plants) {
+        if (p.stage < 2 || !BIOME_ANIMALS[biomeOf(p.cell)]) continue;
+        const near = cellsNear(p.cell, 3);
+        let mature = 0; for (const c of near) { const q2 = plantAt.get(c); if (q2 && q2.stage === 2) mature++; }
+        if (mature < 3) continue;
+        const wide = cellsNear(p.cell, 5);
+        if (animals.some((a) => !a.swim && wide.includes(a.cell) && BIOME_ANIMALS[biomeOf(p.cell)].includes(a.species))) continue;
+        cands.push(p);
+      }
+      if (cands.length) {
+        const p = cands[(Math.random() * cands.length) | 0];
+        const spList = BIOME_ANIMALS[biomeOf(p.cell)]; const sp = spList[(Math.random() * spList.length) | 0];
+        const free = cellsNear(p.cell, 2).filter((c) => !water[c] && !pond[c] && !plantAt.has(c));
+        if (free.length) spawnAnimal(sp, free[(Math.random() * free.length) | 0]).then((a) => { if (a) { heartBurst(a, 8); say('🐾 숲 소리에 이끌려 ' + a.name + '(이)가 찾아왔어요!', 3); } });
+      }
+    }
+  }
   // settled pairs in thriving zones occasionally raise a baby
   breedT += dt;
   if (breedT > 45) {
@@ -910,8 +949,8 @@ function renderHud() {
 }
 // planting ghost preview: green = perfect biome, yellow = plantable but wrong biome, red = cannot plant here
 const ghost = new THREE.Mesh(new THREE.CircleGeometry(1.7, 24), new THREE.MeshBasicMaterial({ color: 0x7dff8a, transparent: true, opacity: .45, depthWrite: false, side: THREE.DoubleSide }));
-ghost.visible = false; ghost.renderOrder = 9; scene.add(ghost);
-let nearQ = null;
+ghost.visible = false; ghost.scale.setScalar(1.4); ghost.renderOrder = 9; scene.add(ghost);
+let nearQ = null, curAct = null, arriveT = 0;
 
 const CL = { sea: new THREE.Color(0x33b5d6), shallow: new THREE.Color(0x9fe0d8), foam: new THREE.Color(0xeafbff), deep: new THREE.Color(0x175e86), sand: new THREE.Color(0xe8d79c), desert: new THREE.Color(0xdfa94f), jungle: new THREE.Color(0x2e7d3f), soil: new THREE.Color(0xc9ad74), grass: new THREE.Color(0x8cc65c), forest: new THREE.Color(0x679c50), rock: new THREE.Color(0x8b8578), snow: new THREE.Color(0xfbfdff), ice: new THREE.Color(0xbfdfe9), lava: new THREE.Color(0xff6a24), glow: new THREE.Color(0xffb060), char: new THREE.Color(0x2a2220), wet: new THREE.Color(0x6b5a3e) };
 const BIOME_COL = { grass: CL.grass, jungle: CL.jungle, snow: CL.snow, desert: CL.desert, rock: CL.rock };
@@ -977,14 +1016,14 @@ function frame(now) {
     // props: scale burning trees
     for (const p of props) { if (burn[p.cell] > 0 && Math.random() < .2) emit(dirs[p.cell].clone().multiplyScalar(R + qheight(p.cell) + 3), dirs[p.cell].clone().multiplyScalar(4 + Math.random() * 3).add(windDir.clone().multiplyScalar(2)), [1, .4 + Math.random() * .3, .1], 1.1); }
     for (let i = 0; i < N; i += 7) if (steam[i] > 25 && Math.random() < .15) emit(dirs[i].clone().multiplyScalar(R + qheight(i) + 1), dirs[i].clone().multiplyScalar(3), [.85, .85, .9], 1.6);
-    const plantIt = carry.find((c) => c.type === 'seed' || c.type === 'plant');
-    if (plantIt && !water[sCell] && !pond[sCell]) {
-      const ok = !plantAt.has(sCell) && (M[sCell] >= 35 || carry.some((c) => c.type === 'water'));
-      ghost.material.color.set(ok ? (biomeOf(sCell) === plantIt.biome ? 0x7dff8a : 0xffd94d) : 0xff5a4d);
-      ghost.position.copy(sDir).multiplyScalar(R + qheight(sCell) + .25);
-      ghost.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), sDir);
-      ghost.visible = true;
-    } else ghost.visible = false;
+    { const act = started && !finished ? decideAction() : { t: 'none' };
+      if (act.t !== 'none' && !water[sCell]) {
+        ghost.material.color.set(act.c); ghost.material.opacity = .5 + .12 * Math.sin(clock * 4);
+        ghost.position.copy(sDir).multiplyScalar(R + qheight(sCell) + .25);
+        ghost.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), sDir);
+        ghost.visible = true; curAct = act;
+      } else { ghost.visible = false; curAct = null; }
+    }
     nearQ = null; let bd = 9; for (const q of Q) { const d = q.dir.clone().multiplyScalar(R).distanceTo(sDir.clone().multiplyScalar(R)); if (d < bd) { bd = d; nearQ = q; } }
     const eco = Math.round(lastEco * 100); $('en').textContent = eco; $('enb').style.width = eco + '%';
     { const n = cnt(); $('carry').textContent = '🎒 💧' + n.w + '/' + BAG_W + '  🌰' + n.s + '/' + BAG_S + (n.a ? '  🐾' + n.a : ''); }
@@ -1069,7 +1108,7 @@ async function restoreRun() {
 }
 let runSaveRestored = false;
 populate().then(async () => { await restoreRun(); updateColors(0); window.__ready = true; $('press').textContent = ('ontouchstart' in window) ? '화면을 터치하세요' : '아무 키나 누르세요'; });
-window.__dbg = { life, plants, carry, pond, biomeOf, water, heights, animals, spawnAnimal, spawnPlant, plantAt, ghost, saveRun, get restored(){ return runSaveRestored; }, get ending(){ return ending; }, act: () => doAction(), tick(sec){ for (let k = 0; k < sec * 10; k++) updateEco(.1); }, get curA(){ return curA; }, get actT(){ return actT; }, get clipT(){ return curA && clips[curA] ? clips[curA].time : -1; }, get anims(){ return Object.keys(clips); }, get mixerOn(){ return !!mixer; }, get wizErr(){ return window.__wizErr || null; }, get wizN(){ return g_animN; }, eco: () => lastEco, M, tpCell(i){ sDir.copy(dirs[i]); sCell = i; sHead.set(0, 1, 0).addScaledVector(sDir, -sDir.y).normalize(); }, get orbit(){ return { on: orbit.on, yaw: orbit.yaw, pitch: orbit.pitch, dist: orbit.dist }; }, get waterN(){ let a=0; for (let i=0;i<N;i++) a+=water[i]; return a; }, N, get hmin(){ return Math.min(...heights); }, tp(i){ const q=Q[i]; sDir.copy(q.dir); sCell=q.cell; sHead.set(0,1,0).addScaledVector(sDir,-sDir.y).normalize(); }, get energy(){return energy}, camera, renderer, scene, sun, planet, hemi, Q, H, M, W, burn, get sCell() { return sCell; }, nbr, dirs, setStarted: () => begin(), begin };
+window.__dbg = { get actInfo() { return curAct ? { t: curAct.t, c: curAct.c.toString(16), icon: curAct.icon } : null; }, life, plants, carry, pond, biomeOf, water, heights, animals, spawnAnimal, spawnPlant, plantAt, ghost, saveRun, get restored(){ return runSaveRestored; }, get ending(){ return ending; }, act: () => doAction(), tick(sec){ for (let k = 0; k < sec * 10; k++) updateEco(.1); }, get curA(){ return curA; }, get actT(){ return actT; }, get clipT(){ return curA && clips[curA] ? clips[curA].time : -1; }, get anims(){ return Object.keys(clips); }, get mixerOn(){ return !!mixer; }, get wizErr(){ return window.__wizErr || null; }, get wizN(){ return g_animN; }, eco: () => lastEco, M, tpCell(i){ sDir.copy(dirs[i]); sCell = i; sHead.set(0, 1, 0).addScaledVector(sDir, -sDir.y).normalize(); }, get orbit(){ return { on: orbit.on, yaw: orbit.yaw, pitch: orbit.pitch, dist: orbit.dist }; }, get waterN(){ let a=0; for (let i=0;i<N;i++) a+=water[i]; return a; }, N, get hmin(){ return Math.min(...heights); }, tp(i){ const q=Q[i]; sDir.copy(q.dir); sCell=q.cell; sHead.set(0,1,0).addScaledVector(sDir,-sDir.y).normalize(); }, get energy(){return energy}, camera, renderer, scene, sun, planet, hemi, Q, H, M, W, burn, get sCell() { return sCell; }, nbr, dirs, setStarted: () => begin(), begin };
 
 // ---------- run summary / meta progression
 const UPS = { energy: ['불씨 용량 +20', '시작 에너지와 최대치'], reach: ['열 범위/세기', '불어넣기 범위 +1칸(2단계부터), 세기 +15%'], regen: ['불씨 회복', '화덕/불 위에서 회복 +25%'] };
