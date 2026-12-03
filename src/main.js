@@ -915,7 +915,7 @@ function updateEco(dt) {
         const p = cands[0];
         const spList = BIOME_ANIMALS[biomeOf(p.cell)]; const sp = spList[(Math.random() * spList.length) | 0];
         const free = cellsNear(p.cell, 2).filter((c) => !water[c] && !pond[c] && !plantAt.has(c));
-        if (free.length) spawnAnimal(sp, free[(Math.random() * free.length) | 0]).then((a) => { if (a) { heartBurst(a, 14); const mk = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTex('🐾'), depthTest: false, depthWrite: false, transparent: true })); mk.scale.set(3.2, 3.2, 1); mk.renderOrder = 12; scene.add(mk); visitMarks.push({ a, mk, t: 40 }); say('🐾 숲 소리에 이끌려 ' + a.name + '(이)가 찾아왔어요! 머리 위 🐾 표시를 찾아보세요', 5); } });
+        if (free.length) spawnAnimal(sp, free[(Math.random() * free.length) | 0]).then((a) => { if (a) { heartBurst(a, 14); const mk = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTex('🐾'), depthTest: false, depthWrite: false, transparent: true })); mk.scale.set(1.5, 1.5, 1); mk.renderOrder = 12; scene.add(mk); visitMarks.push({ a, mk, t: 40 }); say('🐾 숲 소리에 이끌려 ' + a.name + '(이)가 찾아왔어요! 머리 위 🐾 표시를 찾아보세요', 5); } });
       }
     }
   }
@@ -1059,7 +1059,7 @@ function frame(now) {
     if (Math.random() < .35) emit(q.dir.clone().multiplyScalar(R + 4), q.dir.clone().multiplyScalar(2.5 + Math.random() * 2).add(new THREE.Vector3().randomDirection().multiplyScalar(.8)), q.id === 6 || q.id === 10 ? [.55, .5, .5] : [1, .5 + Math.random() * .4, .6], 1.8);
   }
   for (const g of clouds) { g.position.applyAxisAngle(g.userData.ax, g.userData.sp * dt); g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), g.position.clone().normalize()); }
-  for (let i = visitMarks.length - 1; i >= 0; i--) { const v = visitMarks[i]; v.t -= dt; if (v.t <= 0 || !animals.includes(v.a)) { scene.remove(v.mk); visitMarks.splice(i, 1); continue; } v.mk.position.copy(v.a.dir).multiplyScalar(R + qheight(v.a.cell) + 5 + Math.sin(now * .006) * .5); }
+  for (let i = visitMarks.length - 1; i >= 0; i--) { const v = visitMarks[i]; v.t -= dt; if (v.t <= 0 || !animals.includes(v.a)) { scene.remove(v.mk); visitMarks.splice(i, 1); continue; } v.mk.position.copy(v.a.dir).multiplyScalar(R + qheight(v.a.cell) + 4 + Math.sin(now * .006) * .5); }
   // quest lamps
   for (const q of Q) if (q.lamp) { q.lamp.visible = !q.done && !q.locked; q.lamp.position.copy(q.dir).multiplyScalar(R + 13 + Math.sin(now * .004 + q.id) * .8); }
   // particles
