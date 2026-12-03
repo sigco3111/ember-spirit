@@ -1,0 +1,20 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0">
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three'; import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(900, 500); document.body.appendChild(r.domElement);
+const sc = new THREE.Scene(); sc.background = new THREE.Color(0x20183a);
+const cam = new THREE.PerspectiveCamera(40, 1.8, .1, 100); cam.position.set(0, 1.6, 4.2); cam.lookAt(0, .8, 0);
+sc.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.6)); const dl = new THREE.DirectionalLight(0xffeecc, 2); dl.position.set(3, 5, 4); sc.add(dl);
+const grid = new THREE.GridHelper(4, 8, 0x888888, 0x444466); sc.add(grid);
+const gl = await new GLTFLoader().loadAsync('/tmp-test/wizard.glb');
+const m = gl.scene; sc.add(m);
+const box = new THREE.Box3().setFromObject(m); const size = box.getSize(new THREE.Vector3());
+const mixer = new THREE.AnimationMixer(m);
+mixer.clipAction(THREE.AnimationClip.findByName(gl.animations, 'CharacterArmature|Walk')).play();
+const walker = m.clone(true); // second instance: spell pose
+const clock = new THREE.Clock();
+window.__info = { anims: gl.animations.map(a => a.name), size: size.toArray().map(v => +v.toFixed(3)) };
+(function loop() { requestAnimationFrame(loop); mixer.update(clock.getDelta()); r.render(sc, cam); })();
+window.__ready = true;
+</script>

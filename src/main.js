@@ -250,6 +250,15 @@ async function populate() {
   for (const [sp] of [['shark'], ['clownfish'], ['clownfish']]) {
     for (let t = 0; t < 40; t++) { const c = (Math.random() * N) | 0; if (water[c]) { await spawnAnimal(sp, c); break; } }
   }
+  // guarantee at least one big follow-animal somewhere on the planet
+  if (!animals.some((a) => a.size === 'big')) {
+    for (let t = 0; t < 400; t++) {
+      const c = (Math.random() * N) | 0;
+      if (water[c] || pond[c] || plantAt.has(c) || reserved.has(c)) continue;
+      const sps = (BIOME_ANIMALS[biomeOf(c)] || []).filter((sp) => ANIMAL_DEFS[sp][1] === 'big');
+      if (sps.length) { await spawnAnimal(sps[(Math.random() * sps.length) | 0], c); break; }
+    }
+  }
 }
 function labelTex(txt) { const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'); x.fillStyle = '#e8741f'; x.strokeStyle = '#ffe6b0'; x.lineWidth = 8; x.beginPath(); x.arc(64, 64, 52, 0, 7); x.stroke(); x.fill(); x.fillStyle = '#fff2d0'; x.font = 'bold 84px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(txt, 64, 70); return new THREE.CanvasTexture(c); }
 
@@ -347,6 +356,43 @@ function blip() { if (!actx || !aud.fb || muted) return; const s = actx.createBu
 // ---------- game state
 let treesBurned = 0, energySpent = 0, started = false, tSim = 0, acc = 0, clock = 0, burningCount = 0, steamTotal = 0, finished = false, msgT = 0;
 function say(t, d = 3) { const m = $('msg'); m.textContent = t; m.style.opacity = 1; msgT = d; }
+
+// ---------- ending: the giant flower blooms at the planet's crown
+let ending = null;
+function startEnding() {
+  say('🌸 12개 지역 모두 복원! 대왕 꽃이 피어납니다!', 6);
+  const dir = new THREE.Vector3(0, 1, 0);
+  const g = new THREE.Group();
+  const stemM = new THREE.MeshStandardMaterial({ color: 0x3f8a3a, roughness: .8 });
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(.7, 1.5, 30, 10), stemM); stem.position.y = 15; g.add(stem);
+  for (let i = 0; i < 5; i++) { const lf = new THREE.Mesh(new THREE.SphereGeometry(2.2, 10, 8), stemM); lf.scale.set(1.8, .35, .9); const an = i / 5 * Math.PI * 2 + .6; lf.position.set(Math.cos(an) * 2.6, 6 + i * 4.4, Math.sin(an) * 2.6); lf.rotation.y = -an; g.add(lf); }
+  const heart = new THREE.Mesh(new THREE.SphereGeometry(3.4, 18, 14), new THREE.MeshStandardMaterial({ color: 0xffc93c, emissive: 0xa06800, emissiveIntensity: .55, roughness: .55 }));
+  heart.position.y = 31; g.add(heart);
+  const petals = [];
+  for (let i = 0; i < 9; i++) {
+    const p = new THREE.Mesh(new THREE.SphereGeometry(3.1, 14, 10), new THREE.MeshStandardMaterial({ color: 0xff7ab8, emissive: 0x61122f, emissiveIntensity: .4, roughness: .5 }));
+    p.scale.set(1.7, .55, 1); const an = i / 9 * Math.PI * 2; p.userData.an = an;
+    p.position.set(Math.cos(an) * 2.2, 31.8, Math.sin(an) * 2.2); p.rotation.y = -an;
+    g.add(p); petals.push(p);
+  }
+  const glowL = new THREE.PointLight(0xffb0d0, 60, 90); glowL.position.y = 34; g.add(glowL);
+  g.position.copy(dir).multiplyScalar(R + qheight(nearest(dir)));
+  g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+  g.scale.setScalar(.01); scene.add(g);
+  ending = { g, petals, t: 0 };
+  blip();
+}
+function updateEnding(dt) {
+  if (!ending) return;
+  ending.t += dt;
+  const k = Math.min(1, ending.t / 5);
+  const e = 1 - Math.pow(1 - k, 3);
+  ending.g.scale.setScalar(.01 + e * .99);
+  const open = Math.min(1, Math.max(0, (ending.t - 2) / 4));
+  for (const p of ending.petals) { const r = 2.2 + open * 4.4; p.position.set(Math.cos(p.userData.an) * r, 31.8 + open * .8, Math.sin(p.userData.an) * r); p.rotation.x = open * .9; }
+  if (Math.random() < .5) { const d = new THREE.Vector3(0, 1, 0); emit(d.clone().multiplyScalar(R + 30 + Math.random() * 8).add(new THREE.Vector3().randomDirection().multiplyScalar(7)), new THREE.Vector3().randomDirection().multiplyScalar(2.2), [1, .55 + Math.random() * .3, .75], 2.2); }
+  if (ending.t > 5.5 && !ending.said) { ending.said = true; say('🌏 대왕 꽃이 만개했어요! 행성이 완전히 되살아났습니다', 10); }
+}
 const BONUS_TXT = { fast: '해금 후 90초 안에', clean: '나무를 태우지 않고', frugal: '불씨를 아껴서' };
 // per-errand themed effects: w = while progressing (rate particles/sec), d = completion burst
 const QFX = {
@@ -654,11 +700,14 @@ function updateEco(dt) {
     let m2 = 0, lf = 0, n2 = 0;
     for (const c of q.cells) { lf += Math.min(1, life[c]); n2++; const p = plantAt.get(c); if (p && p.stage === 2 && p.healthy) m2++; }
     q.lifeAvg = lf / n2;
-    if (m2 >= 4 && q.lifeAvg > .5) {
+    const zb = biomeOf(q.cell);
+    q.animalOk = water[q.cell] ? true : animals.some((a) => q.cells.includes(a.cell) && !a.swim && (BIOME_ANIMALS[zb] || []).includes(a.species));
+    if (m2 >= 4 && q.lifeAvg > .5 && !q.animalOk && !q.hinted) { q.hinted = true; say('🐾 ' + q.name + '에 어울리는 동물을 데려와 정착시켜 주세요', 3.5); }
+    if (m2 >= 4 && q.lifeAvg > .5 && q.animalOk) {
       q.done = true; say(`🌸 ${q.name} 복원!`, 3); blip();
       questBurst(q, { n: 70, col: [.5, .95, .5] });
       const nd = Q.filter((z) => z.done).length;
-      if (nd === 12 && !finished) { finished = true; setTimeout(() => { say('🌏 행성이 다시 살아났어요!', 8); for (const z of Q) questBurst(z, { n: 60, col: [1, .8, .4] }); }, 2000); }
+      if (nd === 12 && !finished) { finished = true; startEnding(); }
     }
   }
 }
@@ -666,7 +715,7 @@ function renderHud() {
   const nd = Q.filter((q) => q.done).length;
   $('hearts').innerHTML = Q.map((q) => `<span class="h ${q.done ? 'on' : ''}">♥</span>`).join('') + ` <small style="opacity:.8;letter-spacing:0">${nd}/12</small>`;
   const lst = $('list');
-  if (lst.style.display === 'block') lst.innerHTML = Q.map((q) => `<div class="${q.done ? 'done' : 'on'}">${q.id}. ${q.name} ${q.done ? '✔' : Math.round((q.lifeAvg || 0) * 100) + '%'}</div>`).join('');
+  if (lst.style.display === 'block') lst.innerHTML = Q.map((q) => `<div class="${q.done ? 'done' : 'on'}">${q.id}. ${q.name} ${q.done ? '✔' : Math.round((q.lifeAvg || 0) * 100) + '%'}${q.animalOk ? ' 🐾' : ''}</div>`).join('');
   const card = $('card');
   let hint;
   if (carry.length) {
@@ -679,6 +728,9 @@ function renderHud() {
   card.style.display = 'block';
   card.innerHTML = `<b>🌱 생태계 복원 ${Math.round(lastEco * 100)}%</b><div class="pb"><i style="width:${Math.round(lastEco * 100)}%"></i></div><small>${hint}</small><small>복원된 지역 ${nd}/12</small>`;
 }
+// planting ghost preview: green = perfect biome, yellow = plantable but wrong biome, red = cannot plant here
+const ghost = new THREE.Mesh(new THREE.CircleGeometry(1.7, 24), new THREE.MeshBasicMaterial({ color: 0x7dff8a, transparent: true, opacity: .45, depthWrite: false, side: THREE.DoubleSide }));
+ghost.visible = false; ghost.renderOrder = 9; scene.add(ghost);
 let nearQ = null;
 
 const CL = { sea: new THREE.Color(0x33b5d6), shallow: new THREE.Color(0x9fe0d8), foam: new THREE.Color(0xeafbff), deep: new THREE.Color(0x175e86), sand: new THREE.Color(0xe8d79c), desert: new THREE.Color(0xdfa94f), jungle: new THREE.Color(0x2e7d3f), soil: new THREE.Color(0xc9ad74), grass: new THREE.Color(0x8cc65c), forest: new THREE.Color(0x679c50), rock: new THREE.Color(0x8b8578), snow: new THREE.Color(0xfbfdff), ice: new THREE.Color(0xbfdfe9), lava: new THREE.Color(0xff6a24), glow: new THREE.Color(0xffb060), char: new THREE.Color(0x2a2220), wet: new THREE.Color(0x6b5a3e) };
@@ -735,11 +787,19 @@ function frame(now) {
     if (speed > .2 && Math.random() < .8) emit(spirit.position.clone().addScaledVector(sHead, -2), sHead.clone().multiplyScalar(-3).add(new THREE.Vector3().randomDirection().multiplyScalar(1.2)), [1, .45, .12], .8);
     // sim
     acc += dt; while (acc > .1) { acc -= .1; tSim += .1; updateEco(.1); }
-    updateAnimals(dt);
+    updateAnimals(dt); updateEnding(dt);
     colT += dt; if (colT > .12) { colT = 0; updateColors(now); renderHud(); }
     // props: scale burning trees
     for (const p of props) { if (burn[p.cell] > 0 && Math.random() < .2) emit(dirs[p.cell].clone().multiplyScalar(R + qheight(p.cell) + 3), dirs[p.cell].clone().multiplyScalar(4 + Math.random() * 3).add(windDir.clone().multiplyScalar(2)), [1, .4 + Math.random() * .3, .1], 1.1); }
     for (let i = 0; i < N; i += 7) if (steam[i] > 25 && Math.random() < .15) emit(dirs[i].clone().multiplyScalar(R + qheight(i) + 1), dirs[i].clone().multiplyScalar(3), [.85, .85, .9], 1.6);
+    const plantIt = carry.find((c) => c.type === 'seed' || c.type === 'plant');
+    if (plantIt && !water[sCell] && !pond[sCell]) {
+      const ok = !plantAt.has(sCell) && M[sCell] >= 35;
+      ghost.material.color.set(ok ? (biomeOf(sCell) === plantIt.biome ? 0x7dff8a : 0xffd94d) : 0xff5a4d);
+      ghost.position.copy(sDir).multiplyScalar(R + qheight(sCell) + .25);
+      ghost.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), sDir);
+      ghost.visible = true;
+    } else ghost.visible = false;
     nearQ = null; let bd = 9; for (const q of Q) { const d = q.dir.clone().multiplyScalar(R).distanceTo(sDir.clone().multiplyScalar(R)); if (d < bd) { bd = d; nearQ = q; } }
     const eco = Math.round(lastEco * 100); $('en').textContent = eco; $('enb').style.width = eco + '%';
     $('carry').textContent = '🎒 ' + (carry.length ? carry.map((c) => c.type === 'water' ? '💧' : c.type === 'seed' ? '🌰' : c.type === 'animal' ? '🐾' : '🌱').join(' ') : '비어 있음');
@@ -804,7 +864,7 @@ addEventListener('keydown', (e) => { if (titleOn && !e.metaKey && !e.ctrlKey) be
 $('title').addEventListener('pointerdown', begin);
 $('press').textContent = '불러오는 중…';
 populate().then(() => { updateColors(0); window.__ready = true; $('press').textContent = ('ontouchstart' in window) ? '화면을 터치하세요' : '아무 키나 누르세요'; });
-window.__dbg = { life, plants, carry, pond, biomeOf, water, heights, animals, spawnAnimal, act: () => doAction(), tick(sec){ for (let k = 0; k < sec * 10; k++) updateEco(.1); }, get curA(){ return curA; }, get actT(){ return actT; }, get clipT(){ return curA && clips[curA] ? clips[curA].time : -1; }, get anims(){ return Object.keys(clips); }, get mixerOn(){ return !!mixer; }, get wizErr(){ return window.__wizErr || null; }, get wizN(){ return g_animN; }, eco: () => lastEco, M, tpCell(i){ sDir.copy(dirs[i]); sCell = i; sHead.set(0, 1, 0).addScaledVector(sDir, -sDir.y).normalize(); }, get orbit(){ return { on: orbit.on, yaw: orbit.yaw, pitch: orbit.pitch, dist: orbit.dist }; }, get waterN(){ let a=0; for (let i=0;i<N;i++) a+=water[i]; return a; }, N, get hmin(){ return Math.min(...heights); }, tp(i){ const q=Q[i]; sDir.copy(q.dir); sCell=q.cell; sHead.set(0,1,0).addScaledVector(sDir,-sDir.y).normalize(); }, get energy(){return energy}, camera, sun, planet, hemi, Q, H, M, W, burn, get sCell() { return sCell; }, nbr, dirs, setStarted: () => begin(), begin };
+window.__dbg = { life, plants, carry, pond, biomeOf, water, heights, animals, spawnAnimal, spawnPlant, plantAt, ghost, get ending(){ return ending; }, act: () => doAction(), tick(sec){ for (let k = 0; k < sec * 10; k++) updateEco(.1); }, get curA(){ return curA; }, get actT(){ return actT; }, get clipT(){ return curA && clips[curA] ? clips[curA].time : -1; }, get anims(){ return Object.keys(clips); }, get mixerOn(){ return !!mixer; }, get wizErr(){ return window.__wizErr || null; }, get wizN(){ return g_animN; }, eco: () => lastEco, M, tpCell(i){ sDir.copy(dirs[i]); sCell = i; sHead.set(0, 1, 0).addScaledVector(sDir, -sDir.y).normalize(); }, get orbit(){ return { on: orbit.on, yaw: orbit.yaw, pitch: orbit.pitch, dist: orbit.dist }; }, get waterN(){ let a=0; for (let i=0;i<N;i++) a+=water[i]; return a; }, N, get hmin(){ return Math.min(...heights); }, tp(i){ const q=Q[i]; sDir.copy(q.dir); sCell=q.cell; sHead.set(0,1,0).addScaledVector(sDir,-sDir.y).normalize(); }, get energy(){return energy}, camera, sun, planet, hemi, Q, H, M, W, burn, get sCell() { return sCell; }, nbr, dirs, setStarted: () => begin(), begin };
 
 // ---------- run summary / meta progression
 const UPS = { energy: ['불씨 용량 +20', '시작 에너지와 최대치'], reach: ['열 범위/세기', '불어넣기 범위 +1칸(2단계부터), 세기 +15%'], regen: ['불씨 회복', '화덕/불 위에서 회복 +25%'] };
@@ -832,4 +892,4 @@ function showSummary() {
   render(); document.body.appendChild(box);
 }
 // title: show active meta
-(() => { $('meta').innerHTML = `12개 지역을 복원해 대왕 꽃을 피우세요${daily ? '<br>오늘의 행성 (모두 같은 지형)' : ''}`; const d = document.createElement('button'); d.id = 'dbtn'; d.textContent = daily ? '무작위 행성으로' : '오늘의 행성으로'; d.onclick = (e) => { e.stopPropagation(); location.search = daily ? '' : '?daily=1'; }; document.body.appendChild(d); $('keys').style.display = ('ontouchstart' in window) ? 'none' : 'flex'; })();
+(() => { $('meta').innerHTML = `12개 지역에 식물을 되살리고 동물을 정착시켜 대왕 꽃을 피우세요${daily ? '<br>오늘의 행성 (모두 같은 지형)' : ''}`; const d = document.createElement('button'); d.id = 'dbtn'; d.textContent = daily ? '무작위 행성으로' : '오늘의 행성으로'; d.onclick = (e) => { e.stopPropagation(); location.search = daily ? '' : '?daily=1'; }; document.body.appendChild(d); $('keys').style.display = ('ontouchstart' in window) ? 'none' : 'flex'; })();
