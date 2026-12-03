@@ -260,7 +260,7 @@ const eyeM = new THREE.MeshBasicMaterial({ color: 0x2a1000 }), shine = new THREE
 for (const sx of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(.3, 12, 8), eyeM); e.position.set(sx * .62, .25, 1.35); e.scale.set(1, 1.35, .6); const sh = new THREE.Mesh(new THREE.SphereGeometry(.1, 8, 6), shine); sh.position.set(sx * .62 + .08, .45, 1.5); spirit.add(e, sh); }
 spirit.add(core, halo); spirit.scale.setScalar(1.6); scene.add(spirit);
 // Quaternius Animated Wizard (CC0) as the player character; procedural core is the fallback until it loads
-let wiz = null, mixer = null, curA = null, actT = 0; const clips = {};
+let wiz = null, mixer = null, curA = null, actT = 0, g_animN = -1; const clips = {};
 new GLTFLoader().load('./models/wizard.glb', (g) => {
   const m = g.scene;
   m.traverse((x) => { if (x.isMesh) x.frustumCulled = false; });
@@ -270,9 +270,10 @@ new GLTFLoader().load('./models/wizard.glb', (g) => {
   for (const ch of [...spirit.children]) ch.visible = false;
   spirit.add(m); wiz = m;
   mixer = new THREE.AnimationMixer(m);
-  for (const c of g.animations) clips[c.name] = mixer.clipAction(c);
+  g_animN = g.animations.length;
+  for (const c of g.animations) clips[c.name.split('|').pop()] = mixer.clipAction(c);
   playA('Idle');
-}, undefined, () => {});
+}, undefined, (e) => { window.__wizErr = String(e && e.message || e); });
 function playA(name, once = false) {
   if (!mixer || !clips[name]) return;
   if (curA === name && !once) return;
@@ -668,8 +669,9 @@ function frame(now) {
     camera.position.lerp(camPos, Math.min(1, dt * 6)); camera.up.set(0, 1, 0); camera.lookAt(0, 0, 0);
   } else {
     up.copy(sDir); fwd.copy(sHead);
+    const port = camera.aspect < 1;
     camTarget.copy(sDir).multiplyScalar(R + 2).addScaledVector(fwd, 6);
-    camPos.copy(sDir).multiplyScalar(R + 13).addScaledVector(fwd, -11);
+    camPos.copy(sDir).multiplyScalar(R + (port ? 23 : 13)).addScaledVector(fwd, port ? -19 : -11);
     camera.position.lerp(camPos, Math.min(1, dt * 3)); camera.up.lerp(fwd, Math.min(1, dt * 3)).normalize(); camera.lookAt(camTarget);
   }
   if (camBtn && camBtn.dataset.s !== String(orbit.on)) { camBtn.dataset.s = String(orbit.on); syncCamBtn(); }
@@ -683,7 +685,7 @@ addEventListener('keydown', (e) => { if (titleOn && !e.metaKey && !e.ctrlKey) be
 $('title').addEventListener('pointerdown', begin);
 $('press').textContent = '불러오는 중…';
 populate().then(() => { updateColors(0); window.__ready = true; $('press').textContent = ('ontouchstart' in window) ? '화면을 터치하세요' : '아무 키나 누르세요'; });
-window.__dbg = { life, plants, carry, pond, biomeOf, water, heights, act: () => doAction(), tick(sec){ for (let k = 0; k < sec * 10; k++) updateEco(.1); }, eco: () => lastEco, M, tpCell(i){ sDir.copy(dirs[i]); sCell = i; sHead.set(0, 1, 0).addScaledVector(sDir, -sDir.y).normalize(); }, get orbit(){ return { on: orbit.on, yaw: orbit.yaw, pitch: orbit.pitch, dist: orbit.dist }; }, get waterN(){ let a=0; for (let i=0;i<N;i++) a+=water[i]; return a; }, N, get hmin(){ return Math.min(...heights); }, tp(i){ const q=Q[i]; sDir.copy(q.dir); sCell=q.cell; sHead.set(0,1,0).addScaledVector(sDir,-sDir.y).normalize(); }, get energy(){return energy}, camera, sun, planet, hemi, Q, H, M, W, burn, get sCell() { return sCell; }, nbr, dirs, setStarted: () => begin(), begin };
+window.__dbg = { life, plants, carry, pond, biomeOf, water, heights, act: () => doAction(), tick(sec){ for (let k = 0; k < sec * 10; k++) updateEco(.1); }, get curA(){ return curA; }, get actT(){ return actT; }, get clipT(){ return curA && clips[curA] ? clips[curA].time : -1; }, get anims(){ return Object.keys(clips); }, get mixerOn(){ return !!mixer; }, get wizErr(){ return window.__wizErr || null; }, get wizN(){ return g_animN; }, eco: () => lastEco, M, tpCell(i){ sDir.copy(dirs[i]); sCell = i; sHead.set(0, 1, 0).addScaledVector(sDir, -sDir.y).normalize(); }, get orbit(){ return { on: orbit.on, yaw: orbit.yaw, pitch: orbit.pitch, dist: orbit.dist }; }, get waterN(){ let a=0; for (let i=0;i<N;i++) a+=water[i]; return a; }, N, get hmin(){ return Math.min(...heights); }, tp(i){ const q=Q[i]; sDir.copy(q.dir); sCell=q.cell; sHead.set(0,1,0).addScaledVector(sDir,-sDir.y).normalize(); }, get energy(){return energy}, camera, sun, planet, hemi, Q, H, M, W, burn, get sCell() { return sCell; }, nbr, dirs, setStarted: () => begin(), begin };
 
 // ---------- run summary / meta progression
 const UPS = { energy: ['불씨 용량 +20', '시작 에너지와 최대치'], reach: ['열 범위/세기', '불어넣기 범위 +1칸(2단계부터), 세기 +15%'], regen: ['불씨 회복', '화덕/불 위에서 회복 +25%'] };
