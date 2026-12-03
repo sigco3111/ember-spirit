@@ -99,7 +99,9 @@ const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
 const H = new Float32Array(N).fill(hasMod('winter') ? 8 : 18), M = new Float32Array(N).fill(25), W = new Float32Array(N).fill(10);
 const fuel = new Float32Array(N), ice = new Uint8Array(N), burn = new Float32Array(N), steam = new Float32Array(N);
 for (let i = 0; i < N; i++) { if (water[i]) { M[i] = 95; H[i] = 14; continue; } M[i] = 20 + 25 * (noise(dirs[i].clone().multiplyScalar(R * 1.3)) + .5) + (hasMod('wet') ? 25 : 0); }
-const pcol = new Float32Array(N * 3); geo.setAttribute('color', new THREE.BufferAttribute(pcol, 3));
+const pcol = new Float32Array(N * 3);
+{ const base = new THREE.Color(0x8cc65c), wc = new THREE.Color(0x9fe0d8); for (let i = 0; i < N; i++) { const c = water[i] ? wc : base; pcol[i * 3] = c.r; pcol[i * 3 + 1] = c.g; pcol[i * 3 + 2] = c.b; } }
+geo.setAttribute('color', new THREE.BufferAttribute(pcol, 3));
 const planet = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
 scene.add(planet);
 // smooth terrain height (mizzle-style: no quantization, single welded mesh)
