@@ -711,4 +711,4 @@ function showSummary() {
   render(); document.body.appendChild(box);
 }
 // title: show active meta
-(() => { $('meta').innerHTML = `불씨 조각 ${save.shards} · 도전 ${save.runs}회${save.mods.length ? '<br>이번 판 변형: ' + save.mods.map((m) => MODS[m][0]).join(', ') : ''}${daily ? '<br>오늘의 행성 (모두 같은 지형)' : ''}`; const d = document.createElement('button'); d.id = 'dbtn'; d.textContent = daily ? '무작위 행성으로' : '오늘의 행성으로'; d.onclick = (e) => { e.stopPropagation(); location.search = daily ? '' : '?daily=1'; }; document.body.appendChild(d); $('keys').style.display = ('ontouchstart' in window) ? 'none' : 'flex'; })();
+(() => { $('meta').innerHTML = `12개 지역을 복원해 대왕 꽃을 피우세요${daily ? '<br>오늘의 행성 (모두 같은 지형)' : ''}`; const d = document.createElement('button'); d.id = 'dbtn'; d.textContent = daily ? '무작위 행성으로' : '오늘의 행성으로'; d.onclick = (e) => { e.stopPropagation(); location.search = daily ? '' : '?daily=1'; }; document.body.appendChild(d); $('keys').style.display = ('ontouchstart' in window) ? 'none' : 'flex'; })();
