@@ -180,7 +180,8 @@ const nebula = new THREE.Mesh(new THREE.SphereGeometry(800, 32, 16), new THREE.S
   void main(){ vec3 p = vp*2.2 + vec3(t*.004,0.,0.); float a = n(p)*.55 + n(p*2.1)*.3 + n(p*4.3)*.15; float b = n(p*1.3+7.);
    vec3 c = mix(vec3(.06,.03,.16), vec3(.35,.08,.42), smoothstep(.35,.8,a)); c = mix(c, vec3(.05,.2,.45), smoothstep(.4,.85,b)*.7); c += vec3(.5,.18,.1)*smoothstep(.62,.9,a)*.35;
    gl_FragColor = vec4(c,1.); }` }));
-scene.background = new THREE.Color(0x03040a);
+const SKY_DEAD = new THREE.Color(0x03040a), SKY_ALIVE = new THREE.Color(0x274a72);
+scene.background = SKY_DEAD.clone();
 const skyG = new THREE.Mesh(new THREE.SphereGeometry(820, 32, 16), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false,
   vertexShader: 'varying vec3 vp; void main(){ vp = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
   fragmentShader: 'varying vec3 vp; void main(){ float h = vp.y*.5+.5; vec3 c = mix(vec3(.05,.06,.15), vec3(.15,.13,.33), pow(h,1.3)); c += vec3(.09,.14,.26)*pow(clamp(1.-abs(vp.y+.15),0.,1.),3.)*.6; gl_FragColor = vec4(c,1.); }' }));
@@ -383,11 +384,35 @@ camBtn.addEventListener('click', () => { if (orbit.on) orbit.on = false; else { 
 
 // ---------- audio
 let actx = null, muted = false; const aud = {};
-function toggleMute() { muted = !muted; if (actx) actx.suspend && (muted ? actx.suspend() : actx.resume()); }
+function toggleMute() { muted = !muted; if (actx) actx.suspend && (muted ? actx.suspend() : actx.resume()); const mb = document.getElementById('mbtn'); if (mb) mb.textContent = muted ? '🔇' : '🔊'; }
+{ const mb = document.createElement('button'); mb.id = 'mbtn'; mb.textContent = '🔊';
+  mb.style.cssText = 'position:fixed;top:64px;right:10px;z-index:6;font-size:16px;padding:6px 10px;border-radius:16px;border:1px solid #ffffff44;background:#1a1430cc;color:#fff;font-family:inherit';
+  mb.onclick = (e) => { e.stopPropagation(); toggleMute(); }; document.body.appendChild(mb); }
 async function initAudio() {
   actx = new (window.AudioContext || window.webkitAudioContext)();
   const mk = async (file, loop) => { const buf = await (await fetch(`./audio/${file}`)).arrayBuffer(); const ab = await actx.decodeAudioData(buf); const g = actx.createGain(); g.gain.value = 0; g.connect(actx.destination); const s = actx.createBufferSource(); s.buffer = ab; s.loop = loop; s.connect(g); s.start(); return { g, ab }; };
   try { aud.fire = await mk('fire.ogg', true); aud.wind = await mk('Wind.ogg', true); aud.rain = await mk('rain.ogg', true); const b = await (await fetch('./audio/fireball.wav')).arrayBuffer(); aud.fb = await actx.decodeAudioData(b); } catch (e) { console.warn('audio', e); }
+}
+let noiseBuf = null;
+function stepSfx() {
+  if (!actx || muted) return;
+  if (!noiseBuf) { noiseBuf = actx.createBuffer(1, actx.sampleRate * .07, actx.sampleRate); const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length); }
+  const s = actx.createBufferSource(); s.buffer = noiseBuf;
+  const f = actx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 650 + Math.random() * 350; f.Q.value = 1.1;
+  const g = actx.createGain(); g.gain.value = .1;
+  s.connect(f); f.connect(g); g.connect(actx.destination); s.start();
+}
+function chirp(big) {
+  if (!actx || muted) return;
+  const t0 = actx.currentTime, o = actx.createOscillator(), g = actx.createGain();
+  const base = big ? 200 : 430;
+  o.type = 'sine';
+  o.frequency.setValueAtTime(base, t0);
+  o.frequency.linearRampToValueAtTime(base * 1.6, t0 + .1);
+  o.frequency.linearRampToValueAtTime(base * .9, t0 + .3);
+  g.gain.setValueAtTime(.16, t0);
+  g.gain.exponentialRampToValueAtTime(.001, t0 + .34);
+  o.connect(g); g.connect(actx.destination); o.start(t0); o.stop(t0 + .36);
 }
 function blip() { if (!actx || !aud.fb || muted) return; const s = actx.createBufferSource(), g = actx.createGain(); g.gain.value = .35; s.buffer = aud.fb; s.connect(g); g.connect(actx.destination); s.start(); }
 
@@ -399,6 +424,7 @@ function say(t, d = 3) { const m = $('msg'); m.textContent = t; m.style.opacity 
 let ending = null;
 let breedT = 0;
 let saveT = 0;
+let stepT = 0;
 function startEnding() {
   say('🌸 12개 지역 모두 복원! 대왕 꽃이 피어납니다!', 6);
   const dir = new THREE.Vector3(0, 1, 0);
@@ -580,6 +606,7 @@ function placeAnimal(a, dt) {
   a.obj.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, a.dir, z2));
 }
 function heartBurst(a, n = 8) {
+  chirp(a.size === 'big');
   const p = a.dir.clone().multiplyScalar(R + qheight(a.cell) + 2.5);
   for (let i = 0; i < n; i++) emit(p, a.dir.clone().multiplyScalar(2.5).add(new THREE.Vector3().randomDirection().multiplyScalar(1.6)), [1, .42, .62], 1.3);
 }
@@ -774,6 +801,7 @@ function updateEco(dt) {
     if (m2 >= 4 && q.lifeAvg > .5 && !q.animalOk && !q.hinted) { q.hinted = true; say('🐾 ' + q.name + '에 어울리는 동물을 데려와 정착시켜 주세요', 3.5); }
     if (m2 >= 4 && q.lifeAvg > .5 && q.animalOk) {
       q.done = true; say(`🌸 ${q.name} 복원!`, 3); blip();
+      for (let k = 0; k < 6; k++) { const c = q.cells[(Math.random() * q.cells.length) | 0]; if (water[c] || pond[c] || plantAt.has(c)) continue; place(Math.random() < .5 ? 'flower_redA' : 'flower_yellowA', c, .9 + Math.random() * .5, Math.random() * 6); }
       questBurst(q, { n: 70, col: [.5, .95, .5] });
       const nd = Q.filter((z) => z.done).length;
       if (nd === 12 && !finished) { finished = true; startEnding(); saveRun(); }
@@ -873,11 +901,16 @@ function frame(now) {
     // wind drift
     windDir.applyAxisAngle(new THREE.Vector3(0, 1, 0), dt * (hasMod('wind') ? .6 : .15)).normalize();
     if (hasMod('wind') && Math.random() < dt / 5) { const gc = (Math.random() * N) | 0; for (const c of cellsNear(gc, 6)) W[c] = Math.min(100, W[c] + 60); }
+    if (Math.abs(speed) > .15) { stepT += dt * Math.abs(speed); if (stepT > .34) { stepT = 0; if (wiz) stepSfx(); } } else stepT = .2;
     if (speed > .2 && Math.random() < .8) emit(spirit.position.clone().addScaledVector(sHead, -2), sHead.clone().multiplyScalar(-3).add(new THREE.Vector3().randomDirection().multiplyScalar(1.2)), [1, .45, .12], .8);
     // sim
     acc += dt; while (acc > .1) { acc -= .1; tSim += .1; updateEco(.1); }
     updateAnimals(dt); updateEnding(dt); saveT += dt; if (saveT > 15) { saveT = 0; saveRun(); }
-    colT += dt; if (colT > .12) { colT = 0; updateColors(now); renderHud(); }
+    colT += dt; if (colT > .12) { colT = 0; updateColors(now); renderHud();
+      const prog = Q.reduce((s, q) => s + (q.done ? 1 : Math.min(.99, (q.lifeAvg || 0) / .5)), 0) / 12;
+      scene.background.copy(SKY_DEAD).lerp(SKY_ALIVE, prog);
+      stars.material.opacity = .9 - prog * .55;
+      bloom.strength = .3 + prog * .15; }
     // props: scale burning trees
     for (const p of props) { if (burn[p.cell] > 0 && Math.random() < .2) emit(dirs[p.cell].clone().multiplyScalar(R + qheight(p.cell) + 3), dirs[p.cell].clone().multiplyScalar(4 + Math.random() * 3).add(windDir.clone().multiplyScalar(2)), [1, .4 + Math.random() * .3, .1], 1.1); }
     for (let i = 0; i < N; i += 7) if (steam[i] > 25 && Math.random() < .15) emit(dirs[i].clone().multiplyScalar(R + qheight(i) + 1), dirs[i].clone().multiplyScalar(3), [.85, .85, .9], 1.6);
@@ -973,7 +1006,7 @@ async function restoreRun() {
 }
 let runSaveRestored = false;
 populate().then(async () => { await restoreRun(); updateColors(0); window.__ready = true; $('press').textContent = ('ontouchstart' in window) ? '화면을 터치하세요' : '아무 키나 누르세요'; });
-window.__dbg = { life, plants, carry, pond, biomeOf, water, heights, animals, spawnAnimal, spawnPlant, plantAt, ghost, saveRun, get restored(){ return runSaveRestored; }, get ending(){ return ending; }, act: () => doAction(), tick(sec){ for (let k = 0; k < sec * 10; k++) updateEco(.1); }, get curA(){ return curA; }, get actT(){ return actT; }, get clipT(){ return curA && clips[curA] ? clips[curA].time : -1; }, get anims(){ return Object.keys(clips); }, get mixerOn(){ return !!mixer; }, get wizErr(){ return window.__wizErr || null; }, get wizN(){ return g_animN; }, eco: () => lastEco, M, tpCell(i){ sDir.copy(dirs[i]); sCell = i; sHead.set(0, 1, 0).addScaledVector(sDir, -sDir.y).normalize(); }, get orbit(){ return { on: orbit.on, yaw: orbit.yaw, pitch: orbit.pitch, dist: orbit.dist }; }, get waterN(){ let a=0; for (let i=0;i<N;i++) a+=water[i]; return a; }, N, get hmin(){ return Math.min(...heights); }, tp(i){ const q=Q[i]; sDir.copy(q.dir); sCell=q.cell; sHead.set(0,1,0).addScaledVector(sDir,-sDir.y).normalize(); }, get energy(){return energy}, camera, renderer, sun, planet, hemi, Q, H, M, W, burn, get sCell() { return sCell; }, nbr, dirs, setStarted: () => begin(), begin };
+window.__dbg = { life, plants, carry, pond, biomeOf, water, heights, animals, spawnAnimal, spawnPlant, plantAt, ghost, saveRun, get restored(){ return runSaveRestored; }, get ending(){ return ending; }, act: () => doAction(), tick(sec){ for (let k = 0; k < sec * 10; k++) updateEco(.1); }, get curA(){ return curA; }, get actT(){ return actT; }, get clipT(){ return curA && clips[curA] ? clips[curA].time : -1; }, get anims(){ return Object.keys(clips); }, get mixerOn(){ return !!mixer; }, get wizErr(){ return window.__wizErr || null; }, get wizN(){ return g_animN; }, eco: () => lastEco, M, tpCell(i){ sDir.copy(dirs[i]); sCell = i; sHead.set(0, 1, 0).addScaledVector(sDir, -sDir.y).normalize(); }, get orbit(){ return { on: orbit.on, yaw: orbit.yaw, pitch: orbit.pitch, dist: orbit.dist }; }, get waterN(){ let a=0; for (let i=0;i<N;i++) a+=water[i]; return a; }, N, get hmin(){ return Math.min(...heights); }, tp(i){ const q=Q[i]; sDir.copy(q.dir); sCell=q.cell; sHead.set(0,1,0).addScaledVector(sDir,-sDir.y).normalize(); }, get energy(){return energy}, camera, renderer, scene, sun, planet, hemi, Q, H, M, W, burn, get sCell() { return sCell; }, nbr, dirs, setStarted: () => begin(), begin };
 
 // ---------- run summary / meta progression
 const UPS = { energy: ['불씨 용량 +20', '시작 에너지와 최대치'], reach: ['열 범위/세기', '불어넣기 범위 +1칸(2단계부터), 세기 +15%'], regen: ['불씨 회복', '화덕/불 위에서 회복 +25%'] };
