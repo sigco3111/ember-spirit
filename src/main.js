@@ -672,6 +672,7 @@ function frame(now) {
     const port = camera.aspect < 1;
     camTarget.copy(sDir).multiplyScalar(R + 2).addScaledVector(fwd, 6);
     camPos.copy(sDir).multiplyScalar(R + (port ? 23 : 13)).addScaledVector(fwd, port ? -19 : -11);
+    { const cc = walkNearest(camPos.clone().normalize(), sCell); const minAlt = R + qheight(cc) + 4; if (camPos.length() < minAlt) camPos.setLength(minAlt); }
     camera.position.lerp(camPos, Math.min(1, dt * 3)); camera.up.lerp(fwd, Math.min(1, dt * 3)).normalize(); camera.lookAt(camTarget);
   }
   if (camBtn && camBtn.dataset.s !== String(orbit.on)) { camBtn.dataset.s = String(orbit.on); syncCamBtn(); }
