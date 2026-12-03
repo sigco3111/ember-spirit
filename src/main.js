@@ -262,6 +262,7 @@ Q.forEach((q) => {
 if (hasMod('winter')) for (let i = 0; i < N; i++) if (noise(dirs[i].clone().multiplyScalar(R * 2.1)) > .38) { ice[i] = 1; H[i] = 4; M[i] = 60; }
 const hearth = new Set([Q[0].cell, Q[5].cell, Q[11].cell]);
 
+const visitMarks = [];
 // ---------- decorations
 const villagers = [];
 const TREES = ['tree_default', 'tree_oak', 'tree_fat', 'tree_pineTallA', 'tree_pineRoundA'];
@@ -773,6 +774,7 @@ function guide() {
   const nearW = () => { const c = nearestCell((i) => water[i]); return c >= 0 ? dirs[c] : null; };
   const pk0 = started ? nearestPickup() : null;
   if (pk0 && pk0.kind === 'water' && !hasW) { return { target: null, tname: '', step: '💧 Space: 물 푸기 (물통 ' + cnt().w + '/' + BAG_W + ')' }; }
+  if (visitMarks.length && !hasA && !hasP && !hasW) { const v = visitMarks[0]; return { target: v.a.dir, tname: v.a.name, step: '🐾 새 친구가 찾아왔어요! 화살표 쪽으로 가 보세요' }; }
   if (hasA) { target = nz ? nz.dir : null; tname = nz ? nz.name : ''; step = '🐾 동물을 ' + (nz ? '❗ ' + nz.name + ' 쪽' : '어울리는 지역') + '에 내려놓으세요 (Space)'; }
   else if (hasP) { if (dry && hasW) { step = '💧 Space: 물을 주며 심기'; }
   else if (dry) { const wc = nearestCell((i) => !water[i] && !pond[i] && M[i] >= 40); if (wc >= 0 && dirs[wc].dot(sDir) > .9) { target = dirs[wc]; tname = '젖은 땅'; step = '젖은 땅(어두운 색)에 심으세요'; } else { target = nearW(); tname = '물가'; step = '물이 필요해요: 물가에서 💧 푼 뒤 오세요 (💧 들고 Space = 물주며 심기)'; } } else { target = nz ? nz.dir : null; tname = nz ? nz.name : ''; step = '촉촉한 땅이에요. Space로 심으세요 (초록 원 = 딱 맞음)'; } }
@@ -909,10 +911,11 @@ function updateEco(dt) {
         cands.push(p);
       }
       if (cands.length) {
-        const p = cands[(Math.random() * cands.length) | 0];
+        cands.sort((x, y) => dirs[x.cell].angleTo(sDir) - dirs[y.cell].angleTo(sDir));
+        const p = cands[0];
         const spList = BIOME_ANIMALS[biomeOf(p.cell)]; const sp = spList[(Math.random() * spList.length) | 0];
         const free = cellsNear(p.cell, 2).filter((c) => !water[c] && !pond[c] && !plantAt.has(c));
-        if (free.length) spawnAnimal(sp, free[(Math.random() * free.length) | 0]).then((a) => { if (a) { heartBurst(a, 8); say('🐾 숲 소리에 이끌려 ' + a.name + '(이)가 찾아왔어요!', 3); } });
+        if (free.length) spawnAnimal(sp, free[(Math.random() * free.length) | 0]).then((a) => { if (a) { heartBurst(a, 14); const mk = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTex('🐾'), depthTest: false, depthWrite: false, transparent: true })); mk.scale.set(3.2, 3.2, 1); mk.renderOrder = 12; scene.add(mk); visitMarks.push({ a, mk, t: 40 }); say('🐾 숲 소리에 이끌려 ' + a.name + '(이)가 찾아왔어요! 머리 위 🐾 표시를 찾아보세요', 5); } });
       }
     }
   }
@@ -1056,6 +1059,7 @@ function frame(now) {
     if (Math.random() < .35) emit(q.dir.clone().multiplyScalar(R + 4), q.dir.clone().multiplyScalar(2.5 + Math.random() * 2).add(new THREE.Vector3().randomDirection().multiplyScalar(.8)), q.id === 6 || q.id === 10 ? [.55, .5, .5] : [1, .5 + Math.random() * .4, .6], 1.8);
   }
   for (const g of clouds) { g.position.applyAxisAngle(g.userData.ax, g.userData.sp * dt); g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), g.position.clone().normalize()); }
+  for (let i = visitMarks.length - 1; i >= 0; i--) { const v = visitMarks[i]; v.t -= dt; if (v.t <= 0 || !animals.includes(v.a)) { scene.remove(v.mk); visitMarks.splice(i, 1); continue; } v.mk.position.copy(v.a.dir).multiplyScalar(R + qheight(v.a.cell) + 5 + Math.sin(now * .006) * .5); }
   // quest lamps
   for (const q of Q) if (q.lamp) { q.lamp.visible = !q.done && !q.locked; q.lamp.position.copy(q.dir).multiplyScalar(R + 13 + Math.sin(now * .004 + q.id) * .8); }
   // particles
@@ -1084,7 +1088,7 @@ function frame(now) {
 }
 requestAnimationFrame(frame);
 let titleOn = true;
-function begin() { if (!titleOn || !window.__ready) return; titleOn = false; $('title').style.display = 'none'; $('press').style.display = 'none'; document.querySelectorAll('#dbtn').forEach((b) => (b.style.display = 'none')); started = true; say(runSaveRestored ? '저장된 진행을 이어서 플레이합니다 🌱' : '메마른 행성… 물가에서 💧를, ❗남은 초록에서 🌰를 얻어 생명을 옮기세요 (스페이스)', 8); initAudio(); }
+function begin() { if (!titleOn || !window.__ready) return; titleOn = false; $('title').style.display = 'none'; $('press').style.display = 'none'; document.querySelectorAll('#dbtn').forEach((b) => (b.style.display = 'none')); started = true; say(runSaveRestored ? '저장된 진행을 이어서 플레이합니다 🌱' : '메마른 행성… 물가에서 💧를 푸고, 초록이 남은 곳에서 🌰를 얻어 옮기세요. 떠 있는 ❗는 복원할 지역, 🐾는 동물이 필요한 지역 표시예요', 8); initAudio(); }
 addEventListener('keydown', (e) => { if (titleOn && !e.metaKey && !e.ctrlKey) begin(); });
 $('title').addEventListener('pointerdown', begin);
 $('press').textContent = '불러오는 중…';
