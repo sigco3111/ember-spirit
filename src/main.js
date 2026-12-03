@@ -688,9 +688,19 @@ function nearestPickup() {
   if (w) return { kind: 'water', label: '💧 물 퍼기' };
   return null;
 }
+// bag: water (max 5) and seeds/plants (max 5) are stored separately; one animal in arms
+const BAG_W = 5, BAG_S = 5;
+const cnt = () => ({ w: carry.filter((c) => c.type === 'water').length, s: carry.filter((c) => c.type === 'seed' || c.type === 'plant').length, a: carry.filter((c) => c.type === 'animal').length });
+function canPick(pk) { const n = cnt(); if (pk.kind === 'water') return n.w < BAG_W; if (pk.kind === 'seed' || pk.kind === 'plant') return n.s < BAG_S; if (pk.kind === 'animal') return n.a < 1; return true; }
 function doAction() {
-  const pk = nearestPickup();
-  if (pk && carry.length < 3) { pickupItem(pk); return; }
+  const pk = nearestPickup(); const n = cnt();
+  const canPlantHere = n.s > 0 && !water[sCell] && !pond[sCell] && !plantAt.has(sCell) && (M[sCell] >= 35 || n.w > 0);
+  if (pk && canPick(pk)) {
+    if (pk.kind === 'water' && n.w === 0) { pickupItem(pk); return; }
+    if (canPlantHere && (pk.kind === 'water' || pk.kind === 'seed')) { placeItem(); return; }
+    pickupItem(pk); return;
+  }
+  if (pk && !canPick(pk) && pk.kind === 'water' && !carry.length) return;
   if (carry.length) { placeItem(); return; }
   say('가져갈 게 없어요. 물가·식물·씨앗 근처로 가 보세요', 2.5); return;
 }
@@ -705,18 +715,18 @@ function pickupItem(pk) {
     const a = pk.a;
     carry.push({ type: 'animal', species: a.species, name: a.name, ref: a });
     animals.splice(animals.indexOf(a), 1); scene.remove(a.obj);
-    say('🐾 ' + a.name + '을(를) 안았어요 (' + carry.length + '/3)', 1.6);
+    say('🐾 ' + a.name + '을(를) 안았어요', 1.6);
     return;
   }
   if (pk.kind === 'water') {
-    carry.push({ type: 'water' }); say('💧 물을 담았어요 (' + carry.length + '/3)', 1.6);
+    carry.push({ type: 'water' }); say('💧 물을 담았어요 (물통 ' + cnt().w + '/' + BAG_W + ')', 1.6);
     emit(spirit.position, sDir.clone().multiplyScalar(3), [.4, .75, 1], .8);
   } else if (pk.kind === 'seed') {
-    carry.push({ type: 'seed', biome: pk.p.biome }); pk.p.pickT = 22; say('🌰 씨앗을 채집했어요 (' + carry.length + '/3)', 1.6);
+    carry.push({ type: 'seed', biome: pk.p.biome }); pk.p.pickT = 22; say('🌰 씨앗을 채집했어요 (씨앗 주머니 ' + cnt().s + '/' + BAG_S + ')', 1.6);
   } else {
     const p = pk.p; carry.push({ type: 'plant', biome: p.biome });
     plantAt.delete(p.cell); plants.splice(plants.indexOf(p), 1); scene.remove(p.obj);
-    say('🌱 식물을 들었어요 (' + carry.length + '/3)', 1.6);
+    say('🌱 식물을 담았어요 (씨앗 주머니 ' + cnt().s + '/' + BAG_S + ')', 1.6);
   }
 }
 // wet-spot rings: show where water was poured, fading as the soil dries
@@ -745,6 +755,8 @@ function guide() {
   const dry = M[sCell] < 35 && !water[sCell] && !pond[sCell];
   const wetHere = M[sCell] >= 60 && !water[sCell] && !pond[sCell];
   const nearW = () => { const c = nearestCell((i) => water[i]); return c >= 0 ? dirs[c] : null; };
+  const pk0 = started ? nearestPickup() : null;
+  if (pk0 && pk0.kind === 'water' && !hasW) { return { target: null, tname: '', step: '💧 Space: 물 푸기 (물통 ' + cnt().w + '/' + BAG_W + ')' }; }
   if (hasA) { target = nz ? nz.dir : null; tname = nz ? nz.name : ''; step = '🐾 동물을 ' + (nz ? '❗ ' + nz.name + ' 쪽' : '어울리는 지역') + '에 내려놓으세요 (Space)'; }
   else if (hasP) { if (dry && hasW) { step = '💧 Space: 물을 주며 심기'; }
   else if (dry) { const wc = nearestCell((i) => !water[i] && !pond[i] && M[i] >= 40); if (wc >= 0 && dirs[wc].dot(sDir) > .9) { target = dirs[wc]; tname = '젖은 땅'; step = '젖은 땅(어두운 색)에 심으세요'; } else { target = nearW(); tname = '물가'; step = '물이 필요해요: 물가에서 💧 푼 뒤 오세요 (💧 들고 Space = 물주며 심기)'; } } else { target = nz ? nz.dir : null; tname = nz ? nz.name : ''; step = '촉촉한 땅이에요. Space로 심으세요 (초록 원 = 딱 맞음)'; } }
@@ -892,14 +904,7 @@ function renderHud() {
   const lst = $('list');
   if (lst.style.display === 'block') lst.innerHTML = Q.map((q) => `<div class="${q.done ? 'done' : 'on'}">${q.id}. ${q.name} ${q.done ? '✔' : Math.round((q.lifeAvg || 0) * 100) + '%'}${q.animalOk ? ' 🐾' : ''}</div>`).join('');
   const card = $('card');
-  let hint;
-  if (carry.length) {
-    const it = carry[0];
-    hint = it.type === 'water' ? '스페이스: 물 뿌리기 · 같은 곳에 4번 = 연못' : M[sCell] < 35 ? '촉촉한 흙을 찾거나 물을 먼저 뿌리세요' : biomeOf(sCell) === it.biome ? '스페이스: 여기에 심기 (딱 맞는 바이옴!)' : '스페이스: 여기에 심기 (' + BIOME_KO[it.biome] + ' 식물 — 어울리는 땅이면 더 예쁘게 자라요)';
-  } else {
-    const pk = started ? nearestPickup() : null;
-    hint = pk ? '스페이스: ' + pk.label : '물가에서 물, 다 자란 식물에서 씨앗을 얻으세요';
-  }
+  const hint = guide().step;
   card.style.display = 'block';
   card.innerHTML = `<b>🌱 생태계 복원 ${Math.round(lastEco * 100)}%</b><div class="pb"><i style="width:${Math.round(lastEco * 100)}%"></i></div><small>${hint}</small><small>복원된 지역 ${nd}/12</small>`;
 }
@@ -982,7 +987,7 @@ function frame(now) {
     } else ghost.visible = false;
     nearQ = null; let bd = 9; for (const q of Q) { const d = q.dir.clone().multiplyScalar(R).distanceTo(sDir.clone().multiplyScalar(R)); if (d < bd) { bd = d; nearQ = q; } }
     const eco = Math.round(lastEco * 100); $('en').textContent = eco; $('enb').style.width = eco + '%';
-    $('carry').textContent = '🎒 ' + (carry.length ? carry.map((c) => c.type === 'water' ? '💧' : c.type === 'seed' ? '🌰' : c.type === 'animal' ? '🐾' : '🌱').join(' ') : '비어 있음');
+    { const n = cnt(); $('carry').textContent = '🎒 💧' + n.w + '/' + BAG_W + '  🌰' + n.s + '/' + BAG_S + (n.a ? '  🐾' + n.a : ''); }
     if (aud.fire && aud.wind && aud.rain) { const v = Math.min(.6, burningCount * .03); aud.fire.g.gain.value = muted ? 0 : v; aud.wind.g.gain.value = muted ? 0 : Math.min(.4, W[sCell] / 200); aud.rain.g.gain.value = muted ? 0 : Math.min(.25, steamTotal / 3000); }
   }
   // spirit visuals
