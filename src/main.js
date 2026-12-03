@@ -7,7 +7,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
-const R = 40;
+const R = 46;
 const $ = (id) => document.getElementById(id);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -18,7 +18,7 @@ document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 scene.fog = null;
 const camera = new THREE.PerspectiveCamera(46, innerWidth / innerHeight, 0.5, 1200);
-camera.position.set(0, 40, 118);
+camera.position.set(0, 44, 130);
 const composer = new EffectComposer(renderer); composer.addPass(new RenderPass(scene, camera));
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), .3, .6, .9); composer.addPass(bloom);
 const fin = new ShaderPass({ uniforms: { tDiffuse: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uTime: { value: 0 } },
@@ -78,12 +78,15 @@ const pos = geo.attributes.position;
 for (let i = 0; i < N; i++) {
   const d = new THREE.Vector3().fromBufferAttribute(pos, i).normalize(); dirs[i] = d;
   const p3 = d.clone().multiplyScalar(R); const n1 = noise(p3), n2 = noise(p3.clone().multiplyScalar(2.3).add(new THREE.Vector3(5, 1, 3)));
-  let h = n1 * 2.2 + Math.max(0, n2) * 2.0 + n2 * .4; rawH[i] = h;
+  let h = n1 * 3.1 + Math.max(0, n2) * 2.6 + n2 * .5; rawH[i] = h;
   const nearQuest = ico.some((q) => q.dot(d) > .96);
   if (h < -0.55 && !nearQuest) { water[i] = 1; h = -1.1; } else if (nearQuest) h = Math.max(h, 0.2);
   heights[i] = h;
   const hv = Math.max(rawH[i], -1.8); pos.setXYZ(i, d.x * (R + hv), d.y * (R + hv), d.z * (R + hv));
 }
+// large-scale climate field for biome diversity (desert/jungle patches)
+const clim = new Float32Array(N);
+for (let i = 0; i < N; i++) clim[i] = noise(dirs[i].clone().multiplyScalar(R * .9).add(new THREE.Vector3(31, 7, 17)));
 geo.computeVertexNormals();
 const nbrSet = Array.from({ length: N }, () => new Set());
 const idx = geo.index.array;
@@ -98,7 +101,7 @@ const sandW = new Float32Array(N);
 const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const H = new Float32Array(N).fill(hasMod('winter') ? 8 : 18), M = new Float32Array(N).fill(25), W = new Float32Array(N).fill(10);
 const fuel = new Float32Array(N), ice = new Uint8Array(N), burn = new Float32Array(N), steam = new Float32Array(N);
-for (let i = 0; i < N; i++) { if (water[i]) { M[i] = 95; H[i] = 14; continue; } M[i] = 20 + 25 * (noise(dirs[i].clone().multiplyScalar(R * 1.3)) + .5) + (hasMod('wet') ? 25 : 0); }
+for (let i = 0; i < N; i++) { const lat = Math.abs(dirs[i].y); H[i] = Math.max(2, (hasMod('winter') ? 12 : 26) - lat * 22); if (water[i]) { M[i] = 95; if (lat > .78) ice[i] = 1; continue; } M[i] = 20 + 25 * (noise(dirs[i].clone().multiplyScalar(R * 1.3)) + .5) + (hasMod('wet') ? 25 : 0); }
 const pcol = new Float32Array(N * 3);
 { const base = new THREE.Color(0x8cc65c), wc = new THREE.Color(0x9fe0d8); for (let i = 0; i < N; i++) { const c = water[i] ? wc : base; pcol[i * 3] = c.r; pcol[i * 3 + 1] = c.g; pcol[i * 3 + 2] = c.b; } }
 geo.setAttribute('color', new THREE.BufferAttribute(pcol, 3));
@@ -375,7 +378,7 @@ function renderHud() {
 $('hearts').addEventListener('click', () => { const l = $('list'); l.style.display = l.style.display === 'block' ? 'none' : 'block'; renderHud(); });
 let nearQ = null;
 
-const CL = { sea: new THREE.Color(0x33b5d6), shallow: new THREE.Color(0x9fe0d8), foam: new THREE.Color(0xeafbff), deep: new THREE.Color(0x1f7ea8), sand: new THREE.Color(0xe8d79c), soil: new THREE.Color(0xc9ad74), grass: new THREE.Color(0x8cc65c), forest: new THREE.Color(0x679c50), rock: new THREE.Color(0x9d998f), snow: new THREE.Color(0xf2f6f8), ice: new THREE.Color(0xbfdfe9), lava: new THREE.Color(0xff6a24), glow: new THREE.Color(0xffb060), char: new THREE.Color(0x2a2220) };
+const CL = { sea: new THREE.Color(0x33b5d6), shallow: new THREE.Color(0x9fe0d8), foam: new THREE.Color(0xeafbff), deep: new THREE.Color(0x1f7ea8), sand: new THREE.Color(0xe8d79c), desert: new THREE.Color(0xe2b96e), jungle: new THREE.Color(0x3f8f4a), soil: new THREE.Color(0xc9ad74), grass: new THREE.Color(0x8cc65c), forest: new THREE.Color(0x679c50), rock: new THREE.Color(0x9d998f), snow: new THREE.Color(0xf2f6f8), ice: new THREE.Color(0xbfdfe9), lava: new THREE.Color(0xff6a24), glow: new THREE.Color(0xffb060), char: new THREE.Color(0x2a2220) };
 const sM = new Float32Array(N), sM2 = new Float32Array(N);
 function updateColors(tm = 0) {
   for (let i = 0; i < N; i++) { let s = M[i]; const nb = nbr[i]; for (let j = 0; j < nb.length; j++) s += M[nb[j]]; sM[i] = s / (nb.length + 1); }
@@ -387,11 +390,15 @@ function updateColors(tm = 0) {
     else if (burned[i]) c = tmpC.copy(CL.char);
     else if (ice[i]) c = tmpC.copy(CL.ice).lerp(CL.snow, .4);
     else {
-      const gr = ss(10, 30, sM2[i]);
-      c = tmpC.copy(CL.soil).lerp(CL.grass, .55 + .45 * gr);
-      c.lerp(CL.forest, ss(34, 48, sM2[i]) * (1 - ss(1.7, 2.7, h)) * .35);
-      c.lerp(CL.rock, ss(2.9, 4.3, h) * .85);
-      c.lerp(CL.snow, ss(4.9, 6.4, h));
+      const lat = Math.abs(dirs[i].y), cl = clim[i], mo = sM2[i];
+      const dry = 1 - ss(16, 34, mo + cl * 26);
+      const cold = ss(.58, .8, lat + Math.max(0, h) * .035);
+      const gr = ss(10, 30, mo + cl * 10);
+      c = tmpC.copy(CL.soil).lerp(CL.grass, .5 + .5 * gr);
+      c.lerp(CL.jungle, ss(36, 52, mo + cl * 18) * (1 - cold) * (1 - ss(1.7, 2.7, h)) * .55);
+      c.lerp(CL.desert, dry * (1 - cold) * (1 - ss(2.4, 3.4, h)) * .9);
+      c.lerp(CL.rock, ss(2.6, 4.0, h) * .9);
+      c.lerp(CL.snow, Math.max(ss(4.6, 6.2, h), cold * .9));
       c.lerp(CL.sand, sandW[i] * (1 - ss(1.3, 2.3, h)));
       if (H[i] > 45) c.lerp(CL.lava, Math.min(.55, (H[i] - 45) / 90));
       else if (H[i] < 12) c.lerp(CL.ice, .45);
@@ -472,7 +479,7 @@ function frame(now) {
   pGeo.attributes.position.needsUpdate = true; pGeo.attributes.color.needsUpdate = true;
   // camera
   if (!started) {
-    const a = now * .00007; camPos.set(Math.cos(a) * 118, 38 + Math.sin(a * 1.7) * 14, Math.sin(a) * 118); camera.position.lerp(camPos, Math.min(1, dt * 2)); camera.up.set(0, 1, 0); camera.lookAt(0, 0, 0);
+    const a = now * .00007; camPos.set(Math.cos(a) * 130, 42 + Math.sin(a * 1.7) * 15, Math.sin(a) * 130); camera.position.lerp(camPos, Math.min(1, dt * 2)); camera.up.set(0, 1, 0); camera.lookAt(0, 0, 0);
   } else {
     up.copy(sDir); fwd.copy(sHead);
     camTarget.copy(sDir).multiplyScalar(R * .45).addScaledVector(fwd, 5);
