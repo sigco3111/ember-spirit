@@ -61,8 +61,34 @@ fin.uniforms.uRes.value.set(innerWidth * renderer.getPixelRatio(), innerHeight *
 const SAVE_KEY = 'ember_save_v1';
 const save = Object.assign({ shards: 0, up: { energy: 0, reach: 0, regen: 0 }, mods: [], runs: 0, bestTime: 0, bestStars: 0, codex: {} }, JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'));
 const persist = () => localStorage.setItem(SAVE_KEY, JSON.stringify(save));
-const daily = new URLSearchParams(location.search).has('daily');
-const d0 = new Date(); let seed = daily ? d0.getFullYear() * 10000 + (d0.getMonth() + 1) * 100 + d0.getDate() : (Date.now() >>> 0);
+
+// ---------- run autosave (same planet restores progress)
+const RUN_KEY = 'garden-planet-run-v1';
+let runSave = null;
+function saveRun() {
+  if (!started || !window.__ready) return;
+  try {
+    localStorage.setItem(RUN_KEY, JSON.stringify({
+      seed0, daily, clock, tSim, sCell,
+      M: Array.from(M, (v) => Math.round(v)), pond: Array.from(pond), pp: [...pondProg.entries()],
+      plants: plants.map((p) => [p.cell, p.biome, p.stage, p.healthy ? 1 : 0]),
+      animals: animals.map((a) => [a.species, a.cell, a.follow ? 1 : 0, a.home, +a.scaleMul.toFixed(2)]),
+      carry: carry.map((c) => [c.type, c.biome || null]),
+      done: Q.filter((q) => q.done).map((q) => q.id), hinted: Q.filter((q) => q.hinted).map((q) => q.id), finished,
+    }));
+  } catch (e) {}
+}
+addEventListener('pagehide', saveRun);
+const params = new URLSearchParams(location.search);
+const daily = params.has('daily');
+let seed;
+if (params.has('seed')) seed = (+params.get('seed')) >>> 0;
+else {
+  const d0 = new Date(); seed = daily ? d0.getFullYear() * 10000 + (d0.getMonth() + 1) * 100 + d0.getDate() : (Date.now() >>> 0);
+  if (!daily) { params.set('seed', String(seed)); try { history.replaceState(null, '', location.pathname + '?' + params); } catch (e) {} }
+}
+const seed0 = seed;
+try { const d = JSON.parse(localStorage.getItem(RUN_KEY) || 'null'); if (d && d.seed0 === seed0 && !!d.daily === daily) runSave = d; } catch (e) {}
 const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
 const OFF = [rnd() * 9, rnd() * 9, rnd() * 9];
 const noise = (p) => Math.sin(p.x * .21 + OFF[0]) * Math.cos(p.y * .17 - OFF[1]) * .5 + Math.sin(p.z * .25 + p.x * .11 + OFF[2]) * .35 + Math.sin((p.x + p.y + p.z) * .4) * .15;
@@ -247,7 +273,7 @@ async function populate() {
   }
   // remnant groves: 3 surviving pockets of life (seed sources), away from zone sites
   const gdirs = [0, 3, 7].map((i) => ico[i].clone().add(ico[(i + 1) % 12]).normalize());
-  for (const gd of gdirs) {
+  for (const gd of runSave ? [] : gdirs) {
     let gc = nearest(gd), tries = 0;
     while (reserved.has(gc) && tries++ < 5) gc = nbr[gc][0];
     const biome = biomeOf(gc);
@@ -259,11 +285,11 @@ async function populate() {
     for (const sp of sps.slice(0, 2)) { const free = cellsNear(gc, 2).filter((c) => !water[c] && !plantAt.has(c)); if (free.length) await spawnAnimal(sp, free[(Math.random() * free.length) | 0]); }
   }
   // a few sea animals in open water
-  for (const [sp] of [['shark'], ['clownfish'], ['clownfish']]) {
+  for (const [sp] of runSave ? [] : [['shark'], ['clownfish'], ['clownfish']]) {
     for (let t = 0; t < 40; t++) { const c = (Math.random() * N) | 0; if (water[c]) { await spawnAnimal(sp, c); break; } }
   }
   // guarantee at least one big follow-animal somewhere on the planet
-  if (!animals.some((a) => a.size === 'big')) {
+  if (!runSave && !animals.some((a) => a.size === 'big')) {
     for (let t = 0; t < 400; t++) {
       const c = (Math.random() * N) | 0;
       if (water[c] || pond[c] || plantAt.has(c) || reserved.has(c)) continue;
@@ -372,6 +398,7 @@ function say(t, d = 3) { const m = $('msg'); m.textContent = t; m.style.opacity 
 // ---------- ending: the giant flower blooms at the planet's crown
 let ending = null;
 let breedT = 0;
+let saveT = 0;
 function startEnding() {
   say('🌸 12개 지역 모두 복원! 대왕 꽃이 피어납니다!', 6);
   const dir = new THREE.Vector3(0, 1, 0);
@@ -463,6 +490,12 @@ const life = new Float32Array(N);          // 0 dead .. 1.2 lush (drives color)
 const pond = new Uint8Array(N);            // player-made ponds (water source)
 const pondProg = new Map();                // cell -> pours so far
 const pondObjs = [];
+function makePondDisc(cell) {
+  const d = dirs[cell];
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(2.1, 24), new THREE.MeshPhongMaterial({ color: 0x4fc3e8, transparent: true, opacity: .85, shininess: 200, specular: 0x4a5a66 }));
+  disc.position.copy(d).multiplyScalar(R + qheight(cell) + .18); disc.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), d);
+  scene.add(disc); pondObjs.push(disc);
+}
 const plants = [];                         // {cell, biome, stage 0|1|2, obj, t, healthy, seedT}
 const plantAt = new Map();
 const carry = [];                          // max 3: {type:'water'|'seed'|'plant', biome}
@@ -684,10 +717,7 @@ function placeItem() {
       const n = (pondProg.get(sCell) || 0) + 1; pondProg.set(sCell, n);
       if (n >= 4) {
         pond[sCell] = 1; M[sCell] = 90;
-        const d = dirs[sCell];
-        const disc = new THREE.Mesh(new THREE.CircleGeometry(2.1, 24), new THREE.MeshPhongMaterial({ color: 0x4fc3e8, transparent: true, opacity: .85, shininess: 200, specular: 0x4a5a66 }));
-        disc.position.copy(d).multiplyScalar(R + qheight(sCell) + .18); disc.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), d);
-        scene.add(disc); pondObjs.push(disc); say('⛲ 연못이 생겼어요!', 2.5);
+        makePondDisc(sCell); say('⛲ 연못이 생겼어요!', 2.5);
       } else say('💧 흠뻑 젖었어요 (' + n + '/4 → 연못)', 1.8);
     } else say('💧 땅이 촉촉해졌어요', 1.6);
     return;
@@ -746,7 +776,7 @@ function updateEco(dt) {
       q.done = true; say(`🌸 ${q.name} 복원!`, 3); blip();
       questBurst(q, { n: 70, col: [.5, .95, .5] });
       const nd = Q.filter((z) => z.done).length;
-      if (nd === 12 && !finished) { finished = true; startEnding(); }
+      if (nd === 12 && !finished) { finished = true; startEnding(); saveRun(); }
     }
   }
   // settled pairs in thriving zones occasionally raise a baby
@@ -846,7 +876,7 @@ function frame(now) {
     if (speed > .2 && Math.random() < .8) emit(spirit.position.clone().addScaledVector(sHead, -2), sHead.clone().multiplyScalar(-3).add(new THREE.Vector3().randomDirection().multiplyScalar(1.2)), [1, .45, .12], .8);
     // sim
     acc += dt; while (acc > .1) { acc -= .1; tSim += .1; updateEco(.1); }
-    updateAnimals(dt); updateEnding(dt);
+    updateAnimals(dt); updateEnding(dt); saveT += dt; if (saveT > 15) { saveT = 0; saveRun(); }
     colT += dt; if (colT > .12) { colT = 0; updateColors(now); renderHud(); }
     // props: scale burning trees
     for (const p of props) { if (burn[p.cell] > 0 && Math.random() < .2) emit(dirs[p.cell].clone().multiplyScalar(R + qheight(p.cell) + 3), dirs[p.cell].clone().multiplyScalar(4 + Math.random() * 3).add(windDir.clone().multiplyScalar(2)), [1, .4 + Math.random() * .3, .1], 1.1); }
@@ -919,12 +949,31 @@ function frame(now) {
 }
 requestAnimationFrame(frame);
 let titleOn = true;
-function begin() { if (!titleOn || !window.__ready) return; titleOn = false; $('title').style.display = 'none'; $('press').style.display = 'none'; $('dbtn') && ($('dbtn').style.display = 'none'); started = true; say('메마른 행성… 물가에서 💧를, ❗남은 초록에서 🌰를 얻어 생명을 옮기세요 (스페이스)', 8); initAudio(); }
+function begin() { if (!titleOn || !window.__ready) return; titleOn = false; $('title').style.display = 'none'; $('press').style.display = 'none'; document.querySelectorAll('#dbtn').forEach((b) => (b.style.display = 'none')); started = true; say(runSaveRestored ? '저장된 진행을 이어서 플레이합니다 🌱' : '메마른 행성… 물가에서 💧를, ❗남은 초록에서 🌰를 얻어 생명을 옮기세요 (스페이스)', 8); initAudio(); }
 addEventListener('keydown', (e) => { if (titleOn && !e.metaKey && !e.ctrlKey) begin(); });
 $('title').addEventListener('pointerdown', begin);
 $('press').textContent = '불러오는 중…';
-populate().then(() => { updateColors(0); window.__ready = true; $('press').textContent = ('ontouchstart' in window) ? '화면을 터치하세요' : '아무 키나 누르세요'; });
-window.__dbg = { life, plants, carry, pond, biomeOf, water, heights, animals, spawnAnimal, spawnPlant, plantAt, ghost, get ending(){ return ending; }, act: () => doAction(), tick(sec){ for (let k = 0; k < sec * 10; k++) updateEco(.1); }, get curA(){ return curA; }, get actT(){ return actT; }, get clipT(){ return curA && clips[curA] ? clips[curA].time : -1; }, get anims(){ return Object.keys(clips); }, get mixerOn(){ return !!mixer; }, get wizErr(){ return window.__wizErr || null; }, get wizN(){ return g_animN; }, eco: () => lastEco, M, tpCell(i){ sDir.copy(dirs[i]); sCell = i; sHead.set(0, 1, 0).addScaledVector(sDir, -sDir.y).normalize(); }, get orbit(){ return { on: orbit.on, yaw: orbit.yaw, pitch: orbit.pitch, dist: orbit.dist }; }, get waterN(){ let a=0; for (let i=0;i<N;i++) a+=water[i]; return a; }, N, get hmin(){ return Math.min(...heights); }, tp(i){ const q=Q[i]; sDir.copy(q.dir); sCell=q.cell; sHead.set(0,1,0).addScaledVector(sDir,-sDir.y).normalize(); }, get energy(){return energy}, camera, renderer, sun, planet, hemi, Q, H, M, W, burn, get sCell() { return sCell; }, nbr, dirs, setStarted: () => begin(), begin };
+async function restoreRun() {
+  if (!runSave) return;
+  const sv = runSave; runSaveRestored = true;
+  for (let i = 0; i < N; i++) { M[i] = sv.M[i] || 0; pond[i] = sv.pond[i] || 0; }
+  for (const [c, n] of sv.pp || []) pondProg.set(+c, n);
+  for (let i = 0; i < N; i++) if (pond[i]) makePondDisc(i);
+  for (const [cell, biome, stage, healthy] of sv.plants) { const p = await spawnPlant(cell, biome, stage); if (p) { p.stage = stage; p.healthy = !!healthy; growVisual(p); } }
+  for (const [sp, cell, f, home, sm] of sv.animals) { const a = await spawnAnimal(sp, cell, sm); if (a) { a.follow = !!f; a.home = home; } }
+  for (const [type, biome] of sv.carry) carry.push(biome ? { type, biome } : { type });
+  for (const q of Q) { q.done = sv.done.includes(q.id); q.hinted = sv.hinted.includes(q.id); }
+  clock = sv.clock || 0; tSim = sv.tSim || 0;
+  if (sv.sCell != null && dirs[sv.sCell]) { sDir.copy(dirs[sv.sCell]); sCell = sv.sCell; sHead.set(0, 1, 0).addScaledVector(sDir, -sDir.y).normalize(); }
+  if (sv.finished) {
+    finished = true; startEnding();
+    ending.t = 99; ending.said = true; ending.g.scale.setScalar(1);
+    for (const p of ending.petals) { const r = 2.2 + 4.4; p.position.set(Math.cos(p.userData.an) * r, 31.8 + .8, Math.sin(p.userData.an) * r); p.rotation.x = .9; }
+  }
+}
+let runSaveRestored = false;
+populate().then(async () => { await restoreRun(); updateColors(0); window.__ready = true; $('press').textContent = ('ontouchstart' in window) ? '화면을 터치하세요' : '아무 키나 누르세요'; });
+window.__dbg = { life, plants, carry, pond, biomeOf, water, heights, animals, spawnAnimal, spawnPlant, plantAt, ghost, saveRun, get restored(){ return runSaveRestored; }, get ending(){ return ending; }, act: () => doAction(), tick(sec){ for (let k = 0; k < sec * 10; k++) updateEco(.1); }, get curA(){ return curA; }, get actT(){ return actT; }, get clipT(){ return curA && clips[curA] ? clips[curA].time : -1; }, get anims(){ return Object.keys(clips); }, get mixerOn(){ return !!mixer; }, get wizErr(){ return window.__wizErr || null; }, get wizN(){ return g_animN; }, eco: () => lastEco, M, tpCell(i){ sDir.copy(dirs[i]); sCell = i; sHead.set(0, 1, 0).addScaledVector(sDir, -sDir.y).normalize(); }, get orbit(){ return { on: orbit.on, yaw: orbit.yaw, pitch: orbit.pitch, dist: orbit.dist }; }, get waterN(){ let a=0; for (let i=0;i<N;i++) a+=water[i]; return a; }, N, get hmin(){ return Math.min(...heights); }, tp(i){ const q=Q[i]; sDir.copy(q.dir); sCell=q.cell; sHead.set(0,1,0).addScaledVector(sDir,-sDir.y).normalize(); }, get energy(){return energy}, camera, renderer, sun, planet, hemi, Q, H, M, W, burn, get sCell() { return sCell; }, nbr, dirs, setStarted: () => begin(), begin };
 
 // ---------- run summary / meta progression
 const UPS = { energy: ['불씨 용량 +20', '시작 에너지와 최대치'], reach: ['열 범위/세기', '불어넣기 범위 +1칸(2단계부터), 세기 +15%'], regen: ['불씨 회복', '화덕/불 위에서 회복 +25%'] };
@@ -952,4 +1001,4 @@ function showSummary() {
   render(); document.body.appendChild(box);
 }
 // title: show active meta
-(() => { $('meta').innerHTML = `12개 지역에 식물을 되살리고 동물을 정착시켜 대왕 꽃을 피우세요${daily ? '<br>오늘의 행성 (모두 같은 지형)' : ''}`; const d = document.createElement('button'); d.id = 'dbtn'; d.textContent = daily ? '무작위 행성으로' : '오늘의 행성으로'; d.onclick = (e) => { e.stopPropagation(); location.search = daily ? '' : '?daily=1'; }; document.body.appendChild(d); $('keys').style.display = ('ontouchstart' in window) ? 'none' : 'flex'; })();
+(() => { $('meta').innerHTML = `12개 지역에 식물을 되살리고 동물을 정착시켜 대왕 꽃을 피우세요${daily ? '<br>오늘의 행성 (모두 같은 지형)' : ''}`; const d = document.createElement('button'); d.id = 'dbtn'; d.textContent = daily ? '무작위 행성으로' : '오늘의 행성으로'; d.onclick = (e) => { e.stopPropagation(); location.search = daily ? '' : '?daily=1'; }; document.body.appendChild(d); if (runSave) { const rb = document.createElement('button'); rb.id = 'dbtn'; rb.style.bottom = '6.4vh'; rb.textContent = '처음부터'; rb.onclick = (e) => { e.stopPropagation(); localStorage.removeItem(RUN_KEY); location.reload(); }; document.body.appendChild(rb); } $('keys').style.display = ('ontouchstart' in window) ? 'none' : 'flex'; })();
