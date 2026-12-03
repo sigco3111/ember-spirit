@@ -73,7 +73,7 @@ function saveRun() {
       M: Array.from(M, (v) => Math.round(v)), pond: Array.from(pond), pp: [...pondProg.entries()],
       plants: plants.map((p) => [p.cell, p.biome, p.stage, p.fit ? 1 : 0]),
       animals: animals.map((a) => [a.species, a.cell, a.follow ? 1 : 0, a.home, +a.scaleMul.toFixed(2)]),
-      carry: carry.map((c) => [c.type, c.biome || null]),
+      carry: carry.map((c) => [c.type, c.biome || null, c.species || null]),
       done: Q.filter((q) => q.done).map((q) => q.id), hinted: Q.filter((q) => q.hinted).map((q) => q.id), finished,
     }));
   } catch (e) {}
@@ -720,10 +720,9 @@ function nearestPickup() {
     if (d < .0012 && d < ad) { ad = d; an = a; }
   }
   for (const c of ring) if (water[c] || pond[c]) { w = true; break; }
-  if (an && an.size === 'small') return { kind: 'animal', a: an, label: '🐾 ' + an.name + ' 안아 들기' };
+  if (an) return { kind: 'animal', a: an, label: '🐾 ' + an.name + (an.size === 'big' ? ' 작게 안아 가방에 담기' : ' 안아 들기') };
   if (y) return { kind: 'plant', p: y, label: '🌱 어린 ' + BIOME_KO[y.biome] + ' 식물 들기' };
   if (m) return { kind: 'seed', p: m, label: '🌰 씨앗 채집 (' + BIOME_KO[m.biome] + ')' };
-  if (an) return { kind: 'follow', a: an, label: an.follow ? '🐾 ' + an.name + ' 여기서 기다리기' : '🐾 ' + an.name + ' 따라오게 하기' };
   if (w) return { kind: 'water', label: '💧 물 퍼기' };
   return null;
 }
@@ -770,7 +769,7 @@ function pickupItem(pk) {
     const a = pk.a;
     carry.push({ type: 'animal', species: a.species, name: a.name, ref: a });
     animals.splice(animals.indexOf(a), 1); scene.remove(a.obj);
-    say('🐾 ' + a.name + '을(를) 안았어요', 1.6);
+    say(a.size === 'big' ? '🐾 ' + a.name + '을(를) 작게 안아 가방에 담았어요' : '🐾 ' + a.name + '을(를) 안았어요', 1.8);
     return;
   }
   if (pk.kind === 'water') {
@@ -1149,8 +1148,8 @@ async function restoreRun() {
   for (const [c, n] of sv.pp || []) pondProg.set(+c, n);
   for (let i = 0; i < N; i++) if (pond[i]) makePondDisc(i);
   for (const [cell, biome, stage, healthy] of sv.plants) { const p = await spawnPlant(cell, biome, stage); if (p) { p.stage = stage; p.healthy = true; p.fit = biomeOf(cell) === biome; growVisual(p); } }
-  for (const [sp, cell, f, home, sm] of sv.animals) { const a = await spawnAnimal(sp, cell, sm); if (a) { a.follow = !!f; a.home = home; } }
-  for (const [type, biome] of sv.carry) carry.push(biome ? { type, biome } : { type });
+  for (const [sp, cell, f, home, sm] of sv.animals) { const a = await spawnAnimal(sp, cell, sm); if (a) { a.follow = false; a.home = home; } }
+  for (const [type, biome, species] of sv.carry) { if (type === 'animal') { if (!species) continue; const a = await spawnAnimal(species, 0, 1); if (a) { animals.splice(animals.indexOf(a), 1); scene.remove(a.obj); carry.push({ type: 'animal', species, name: a.name, ref: a }); } } else carry.push(biome ? { type, biome } : { type }); }
   for (const q of Q) { q.done = sv.done.includes(q.id); q.hinted = sv.hinted.includes(q.id); }
   clock = sv.clock || 0; tSim = sv.tSim || 0;
   if (sv.sCell != null && dirs[sv.sCell]) { sDir.copy(dirs[sv.sCell]); sCell = sv.sCell; sHead.set(0, 1, 0).addScaledVector(sDir, -sDir.y).normalize(); }
