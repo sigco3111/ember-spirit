@@ -71,7 +71,7 @@ function saveRun() {
     localStorage.setItem(RUN_KEY, JSON.stringify({
       seed0, daily, clock, tSim, sCell,
       M: Array.from(M, (v) => Math.round(v)), pond: Array.from(pond), pp: [...pondProg.entries()],
-      plants: plants.map((p) => [p.cell, p.biome, p.stage, p.healthy ? 1 : 0]),
+      plants: plants.map((p) => [p.cell, p.biome, p.stage, p.fit ? 1 : 0]),
       animals: animals.map((a) => [a.species, a.cell, a.follow ? 1 : 0, a.home, +a.scaleMul.toFixed(2)]),
       carry: carry.map((c) => [c.type, c.biome || null]),
       done: Q.filter((q) => q.done).map((q) => q.id), hinted: Q.filter((q) => q.hinted).map((q) => q.id), finished,
@@ -547,16 +547,16 @@ async function spawnPlant(cell, biome, stage) {
   const sp = SPECIES[biome][Math.floor(rnd() * SPECIES[biome].length)];
   const obj = sp[0] === 'cactus' ? placeCactus(cell, sp[1] * .2, rnd() * 6) : await place(sp[0], cell, sp[1] * .2, rnd() * 6);
   if (!obj) return null;
-  const p = { cell, biome, stage, obj, t: 0, healthy: biomeOf(cell) === biome, pickT: stage === 2 ? 6 : 1e9, spreadT: 20, base: sp[1], species: sp[0] };
+  const p = { cell, biome, stage, obj, t: 0, healthy: true, fit: biomeOf(cell) === biome, pickT: stage === 2 ? 6 : 1e9, spreadT: 20, base: sp[1], species: sp[0] };
   plantAt.set(cell, p); plants.push(p);
   return p;
 }
 function growVisual(p) {
-  const k = [.2, .55, 1][p.stage] * p.base;
+  const k = [.2, .55, 1][p.stage] * p.base * (p.fit ? 1.2 : .95);
   if (p.species === 'cactus') { p.obj.scale.setScalar(k); }
   else p.obj.children[0].scale.setScalar(k);
   const d = dirs[p.cell];
-  for (let i = 0; i < 10; i++) emit(d.clone().multiplyScalar(R + qheight(p.cell) + 1.5), d.clone().multiplyScalar(2.5).add(new THREE.Vector3().randomDirection().multiplyScalar(1.5)), p.healthy ? [.45, .9, .4] : [.8, .7, .4], 1.0);
+  for (let i = 0; i < 10; i++) emit(d.clone().multiplyScalar(R + qheight(p.cell) + 1.5), d.clone().multiplyScalar(2.5).add(new THREE.Vector3().randomDirection().multiplyScalar(1.5)), p.fit ? [.55, 1, .45] : [.6, .85, .4], p.fit ? 1.3 : 1.0);
 }
 // ---------- animals: wild herds in remnant groves; big = follow-toggle, small = carried
 const ANIMAL_DEFS = {
@@ -812,7 +812,7 @@ function placeItem() {
     for (let k = 0; k < 14; k++) emit(dirs[sCell].clone().multiplyScalar(R + qheight(sCell) + 2), dirs[sCell].clone().multiplyScalar(3).add(new THREE.Vector3().randomDirection().multiplyScalar(2)), [.45, .8, 1], .9);
   }
   const stage = it.type === 'plant' ? 1 : 0;
-  spawnPlant(sCell, it.biome, stage).then((p) => { if (p) { growVisual(p); if (!p.healthy) say('🥀 이 바이옴엔 맞지 않아 시들어요 (다시 들어 옮길 수 있어요)', 2.6); else say((autoW ? '💧 물을 주며 ' : '🌱 ') + BIOME_KO[it.biome] + ' 씨앗을 심었어요', 1.8); } });
+  spawnPlant(sCell, it.biome, stage).then((p) => { if (p) { growVisual(p); if (!p.fit) say((autoW ? '💧 물을 주며 ' : '🌿 ') + BIOME_KO[it.biome] + ' 식물을 심었어요. 어울리는 땅(초록 원)에서는 더 크고 예쁘게 자라요', 3); else say((autoW ? '💧 물을 주며 ' : '🌱 ') + BIOME_KO[it.biome] + ' 씨앗을 심었어요', 1.8); } });
 }
 function updateEco(dt) {
   // moisture relaxes toward dry baseline (except open water / ponds)
@@ -821,7 +821,7 @@ function updateEco(dt) {
   for (const p of plants) {
     p.t += dt;
     if (p.healthy && M[p.cell] > 30) {
-      if (p.stage < 2 && p.t > (p.stage ? 16 : 11)) { p.stage++; p.t = 0; growVisual(p); if (p.stage === 2) p.pickT = 6; }
+      if (p.stage < 2 && p.t * (p.fit ? 1.4 : 1) > (p.stage ? 16 : 11)) { p.stage++; p.t = 0; growVisual(p); if (p.stage === 2) p.pickT = 6; }
     }
     if (p.stage === 2) {
       if (p.pickT > 0) p.pickT -= dt;
@@ -841,8 +841,7 @@ function updateEco(dt) {
     lifeT = 0;
     for (let i = 0; i < N; i++) life[i] = water[i] ? 1 : M[i] > 45 ? .32 : M[i] > 30 ? .16 : 0;
     for (const p of plants) {
-      if (!p.healthy) { life[p.cell] += .18; continue; }
-      const w = [.25, .5, .8][p.stage];
+      const w = [.25, .5, .8][p.stage] * (p.fit ? 1 : .7);
       life[p.cell] += w;
       for (const n of nbr[p.cell]) life[n] += w * .45;
     }
@@ -852,7 +851,7 @@ function updateEco(dt) {
   for (const q of Q) {
     if (q.done) continue;
     let m2 = 0, lf = 0, n2 = 0;
-    for (const c of q.cells) { lf += Math.min(1, life[c]); n2++; const p = plantAt.get(c); if (p && p.stage === 2 && p.healthy) m2++; }
+    for (const c of q.cells) { lf += Math.min(1, life[c]); n2++; const p = plantAt.get(c); if (p && p.stage === 2) m2 += p.fit ? 1 : .65; }
     q.lifeAvg = lf / n2;
     const zb = biomeOf(q.cell);
     q.animalOk = water[q.cell] ? true : animals.some((a) => q.cells.includes(a.cell) && !a.swim && (BIOME_ANIMALS[zb] || []).includes(a.species));
@@ -896,7 +895,7 @@ function renderHud() {
   let hint;
   if (carry.length) {
     const it = carry[0];
-    hint = it.type === 'water' ? '스페이스: 물 뿌리기 · 같은 곳에 4번 = 연못' : M[sCell] < 35 ? '촉촉한 흙을 찾거나 물을 먼저 뿌리세요' : biomeOf(sCell) === it.biome ? '스페이스: 여기에 심기 (딱 맞는 바이옴!)' : '스페이스: 여기에 심기 (' + BIOME_KO[it.biome] + ' 식물 — 바이옴이 다르면 시들어요)';
+    hint = it.type === 'water' ? '스페이스: 물 뿌리기 · 같은 곳에 4번 = 연못' : M[sCell] < 35 ? '촉촉한 흙을 찾거나 물을 먼저 뿌리세요' : biomeOf(sCell) === it.biome ? '스페이스: 여기에 심기 (딱 맞는 바이옴!)' : '스페이스: 여기에 심기 (' + BIOME_KO[it.biome] + ' 식물 — 어울리는 땅이면 더 예쁘게 자라요)';
   } else {
     const pk = started ? nearestPickup() : null;
     hint = pk ? '스페이스: ' + pk.label : '물가에서 물, 다 자란 식물에서 씨앗을 얻으세요';
@@ -1051,7 +1050,7 @@ async function restoreRun() {
   for (let i = 0; i < N; i++) { M[i] = sv.M[i] || 0; pond[i] = sv.pond[i] || 0; }
   for (const [c, n] of sv.pp || []) pondProg.set(+c, n);
   for (let i = 0; i < N; i++) if (pond[i]) makePondDisc(i);
-  for (const [cell, biome, stage, healthy] of sv.plants) { const p = await spawnPlant(cell, biome, stage); if (p) { p.stage = stage; p.healthy = !!healthy; growVisual(p); } }
+  for (const [cell, biome, stage, healthy] of sv.plants) { const p = await spawnPlant(cell, biome, stage); if (p) { p.stage = stage; p.healthy = true; p.fit = biomeOf(cell) === biome; growVisual(p); } }
   for (const [sp, cell, f, home, sm] of sv.animals) { const a = await spawnAnimal(sp, cell, sm); if (a) { a.follow = !!f; a.home = home; } }
   for (const [type, biome] of sv.carry) carry.push(biome ? { type, biome } : { type });
   for (const q of Q) { q.done = sv.done.includes(q.id); q.hinted = sv.hinted.includes(q.id); }
