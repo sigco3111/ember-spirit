@@ -33,3 +33,7 @@ sigco3111 game-asset-catalog 미러를 통해 수집했습니다.
 
 - 원작 오마주: https://github.com/HelgeSverre/mizzle (MIT)
 - 분위기 레퍼런스: https://github.com/sigco3111/tiny-planet-ko (MIT)
+
+## 합성 효과음
+
+- 발소리와 동물 울음소리는 Web Audio로 코드에서 합성합니다 (외부 에셋 없음, 라이선스 해당 없음).

@@ -383,9 +383,9 @@ const syncCamBtn = () => { camBtn.textContent = orbit.on ? '🔥 정령 시점�
 camBtn.addEventListener('click', () => { if (orbit.on) orbit.on = false; else { initOrbit(); orbit.on = true; } syncCamBtn(); });
 
 // ---------- audio
-let actx = null, muted = false; const aud = {};
-function toggleMute() { muted = !muted; if (actx) actx.suspend && (muted ? actx.suspend() : actx.resume()); const mb = document.getElementById('mbtn'); if (mb) mb.textContent = muted ? '🔇' : '🔊'; }
-{ const mb = document.createElement('button'); mb.id = 'mbtn'; mb.textContent = '🔊';
+let actx = null, muted = localStorage.getItem('gp-muted') === '1'; const aud = {};
+function toggleMute() { muted = !muted; try { localStorage.setItem('gp-muted', muted ? '1' : '0'); } catch (e) {} if (actx) actx.suspend && (muted ? actx.suspend() : actx.resume()); const mb = document.getElementById('mbtn'); if (mb) mb.textContent = muted ? '🔇' : '🔊'; }
+{ const mb = document.createElement('button'); mb.id = 'mbtn'; mb.textContent = muted ? '🔇' : '🔊';
   mb.style.cssText = 'position:fixed;top:64px;right:10px;z-index:6;font-size:16px;padding:6px 10px;border-radius:16px;border:1px solid #ffffff44;background:#1a1430cc;color:#fff;font-family:inherit';
   mb.onclick = (e) => { e.stopPropagation(); toggleMute(); }; document.body.appendChild(mb); }
 async function initAudio() {
@@ -799,6 +799,7 @@ function updateEco(dt) {
     const zb = biomeOf(q.cell);
     q.animalOk = water[q.cell] ? true : animals.some((a) => q.cells.includes(a.cell) && !a.swim && (BIOME_ANIMALS[zb] || []).includes(a.species));
     if (m2 >= 4 && q.lifeAvg > .5 && !q.animalOk && !q.hinted) { q.hinted = true; say('🐾 ' + q.name + '에 어울리는 동물을 데려와 정착시켜 주세요', 3.5); }
+    if (q.lamp) { const wantPaw = q.hinted && !q.animalOk && !q.done; if (!!q.pawLamp !== wantPaw) { q.pawLamp = wantPaw; q.lamp.material.map = labelTex(wantPaw ? '🐾' : '!'); q.lamp.material.needsUpdate = true; } }
     if (m2 >= 4 && q.lifeAvg > .5 && q.animalOk) {
       q.done = true; say(`🌸 ${q.name} 복원!`, 3); blip();
       for (let k = 0; k < 6; k++) { const c = q.cells[(Math.random() * q.cells.length) | 0]; if (water[c] || pond[c] || plantAt.has(c)) continue; place(Math.random() < .5 ? 'flower_redA' : 'flower_yellowA', c, .9 + Math.random() * .5, Math.random() * 6); }
