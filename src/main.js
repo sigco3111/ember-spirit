@@ -719,6 +719,49 @@ function pickupItem(pk) {
     say('🌱 식물을 들었어요 (' + carry.length + '/3)', 1.6);
   }
 }
+// wet-spot rings: show where water was poured, fading as the soil dries
+const wetRings = [];
+function addWetRing(cell) {
+  let r = wetRings.find((w) => w.cell === cell);
+  if (!r) {
+    const m = new THREE.Mesh(new THREE.RingGeometry(1.4, 3.0, 28), new THREE.MeshBasicMaterial({ color: 0x7fd8ff, transparent: true, opacity: .8, depthWrite: false, side: THREE.DoubleSide }));
+    m.renderOrder = 8; scene.add(m); r = { cell, m }; wetRings.push(r);
+    if (wetRings.length > 30) { const o = wetRings.shift(); scene.remove(o.m); }
+  }
+  r.m.position.copy(dirs[cell]).multiplyScalar(R + qheight(cell) + .22);
+  r.m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dirs[cell]);
+}
+function updateWetRings(tm) {
+  for (let i = wetRings.length - 1; i >= 0; i--) { const w = wetRings[i]; const f = (M[w.cell] - 34) / 50; if (f <= 0) { scene.remove(w.m); wetRings.splice(i, 1); continue; } w.m.material.opacity = Math.min(.9, f+.15) * (.75 + .25 * Math.sin(tm * .004)); }
+}
+// goal guide: what to do next + arrow to the target
+const goalEl = document.createElement('div'); goalEl.id = 'goal'; goalEl.innerHTML = '<span id="garr">➤</span><span id="gtxt"></span>'; document.body.appendChild(goalEl);
+function nearestCell(pred) { let best = -1, bd = -2; for (let i = 0; i < N; i++) { if (!pred(i)) continue; const d = dirs[i].dot(sDir); if (d > bd) { bd = d; best = i; } } return best; }
+function guide() {
+  let target = null, tname = '', step = '';
+  const nz = Q.filter((q) => !q.done && q.req.every((id) => Q.find((x) => x.id === id).done)).sort((a, b) => b.dir.dot(sDir) - a.dir.dot(sDir))[0];
+  const hasW = carry.some((c) => c.type === 'water'), hasP = carry.find((c) => c.type === 'seed' || c.type === 'plant'), hasA = carry.some((c) => c.type === 'animal');
+  const dry = M[sCell] < 35 && !water[sCell] && !pond[sCell];
+  const wetHere = M[sCell] >= 60 && !water[sCell] && !pond[sCell];
+  const nearW = () => { const c = nearestCell((i) => water[i]); return c >= 0 ? dirs[c] : null; };
+  if (hasA) { target = nz ? nz.dir : null; tname = nz ? nz.name : ''; step = '🐾 동물을 ' + (nz ? '❗ ' + nz.name + ' 쪽' : '어울리는 지역') + '에 내려놓으세요 (Space)'; }
+  else if (hasW) { target = nz ? nz.dir : null; tname = nz ? nz.name : ''; step = wetHere ? '여긴 이미 젖었어요. 옆의 갈색 마른 땅으로 이동하세요' : dry ? '마른 땅이에요! Space로 💧 뿌리세요' : '❗ ' + (nz ? nz.name : '지역') + ' 쪽 갈색 마른 땅으로 가서 뿌리세요'; }
+  else if (hasP) { if (dry) { target = nearW(); tname = '물가'; step = '먼저 물이 필요해요: 물가에서 💧 푼 뒤 여기에 뿌리세요'; } else { target = nz ? nz.dir : null; tname = nz ? nz.name : ''; step = '촉촉한 땅이에요. Space로 심으세요 (초록 원 = 딱 맞음)'; } }
+  else { const pk = started ? nearestPickup() : null; if (pk) { step = 'Space: ' + pk.label; } else { target = nearW(); tname = '물가'; step = '1) 파란 물가로 가서 💧 푸기 → 2) 갈색 땅에 뿌리기 → 3) 씨앗 심기'; } }
+  return { target, tname, step };
+}
+function renderGoal() {
+  const g = guide(); $('gtxt').textContent = g.step;
+  const arr = $('garr');
+  if (!g.target) { arr.style.display = 'none'; return g; }
+  const ang = Math.acos(Math.max(-1, Math.min(1, g.target.dot(sDir)))) * R;
+  if (ang < 9) { arr.style.display = 'none'; return g; }
+  const a = g.target.clone().multiplyScalar(R + 4).project(camera), b = spirit.position.clone().project(camera);
+  let dx = a.x - b.x, dy = a.y - b.y; if (a.z > 1) { dx = -dx; dy = -dy; }
+  arr.style.display = 'inline-block'; arr.style.transform = 'rotate(' + (Math.atan2(dx, dy) * 180 / Math.PI - 90) + 'deg)';
+  $('gtxt').textContent = g.step + (g.tname ? ' · ' + g.tname + ' ' + Math.round(ang) + 'm' : '');
+  return g;
+}
 function placeItem() {
   // context choice: dry soil -> water first; moist -> seed/plant first
   let idx = -1;
@@ -737,6 +780,10 @@ function placeItem() {
     return;
   }
   if (it.type === 'water') {
+    const wetNow = M[sCell] >= 60 && !water[sCell] && !pond[sCell];
+    const pondOk = !water[sCell] && !pond[sCell] && heights[sCell] < .9;
+    if (wetNow && !pondOk) { carry.splice(idx, 0, it); addWetRing(sCell); say('💧 여긴 이미 촉촉해요 (물은 그대로 있어요). 갈색 마른 땅으로 옮겨 뿌리거나 씨앗을 심으세요', 3); return; }
+    addWetRing(sCell);
     for (const c of cellsNear(sCell, 2)) M[c] = Math.min(90, M[c] + 55);
     M[sCell] = 90;
     for (let k = 0; k < 14; k++) emit(dirs[sCell].clone().multiplyScalar(R + qheight(sCell) + 2), dirs[sCell].clone().multiplyScalar(3).add(new THREE.Vector3().randomDirection().multiplyScalar(2)), [.45, .8, 1], .9);
@@ -907,7 +954,7 @@ function frame(now) {
     // sim
     acc += dt; while (acc > .1) { acc -= .1; tSim += .1; updateEco(.1); }
     updateAnimals(dt); updateEnding(dt); saveT += dt; if (saveT > 15) { saveT = 0; saveRun(); }
-    colT += dt; if (colT > .12) { colT = 0; updateColors(now); renderHud();
+    colT += dt; if (colT > .12) { colT = 0; updateColors(now); renderHud(); renderGoal(); updateWetRings(now);
       const prog = Q.reduce((s, q) => s + (q.done ? 1 : Math.min(.99, (q.lifeAvg || 0) / .5)), 0) / 12;
       scene.background.copy(SKY_DEAD).lerp(SKY_ALIVE, prog);
       stars.material.opacity = .9 - prog * .55;
