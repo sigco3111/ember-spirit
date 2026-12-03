@@ -173,6 +173,19 @@ async function place(name, cell, scale = 1, yaw = 0, lift = 0) {
   g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d);
   scene.add(g); return g;
 }
+// procedural cactus for desert biomes (no GLB needed)
+const cactusMat = new THREE.MeshStandardMaterial({ color: 0x4e9e4f, roughness: .9, flatShading: true });
+function placeCactus(cell, scale, yaw) {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(.32, .4, 2.2, 7), cactusMat.clone()); body.position.y = 1.1;
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(.32, 7, 5), body.material); cap.position.y = 2.2; cap.scale.y = .7;
+  const a1 = new THREE.Mesh(new THREE.CylinderGeometry(.16, .18, 1, 6), body.material); a1.position.set(.5, 1.35, 0); a1.rotation.z = -.9;
+  const a2 = new THREE.Mesh(new THREE.CylinderGeometry(.14, .16, .85, 6), body.material); a2.position.set(-.46, 1.7, .1); a2.rotation.z = .9;
+  g.add(body, cap, a1, a2); g.scale.setScalar(scale);
+  const d = dirs[cell]; g.position.copy(d).multiplyScalar(R + qheight(cell));
+  g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d); g.rotateY(yaw);
+  scene.add(g); return g;
+}
 const props = []; // {obj, cell}
 const COLORS = { grass: new THREE.Color(0x5d8a45), dry: new THREE.Color(0x9a8a45), soil: new THREE.Color(0x6a5442), char: new THREE.Color(0x1d1613), ice: new THREE.Color(0xcfe8ff), wet: new THREE.Color(0x3f6f5f), lava: new THREE.Color(0xff5a1c) };
 
@@ -224,10 +237,17 @@ async function populate() {
     q.lamp.scale.set(4.6, 4.6, 1); q.lamp.position.copy(q.dir).multiplyScalar(R + 9); q.lamp.renderOrder = 10; scene.add(q.lamp);
   }
   for (let i = 0; i < N; i += 2) {
-    if (reserved.has(i) || rnd() > .07) continue;
-    const isTree = rnd() < .55; const name = isTree ? TREES[Math.floor(rnd() * TREES.length)] : DECO[Math.floor(rnd() * DECO.length)];
-    const o = await place(name, i, isTree ? 3.4 : 3, rnd() * 6);
-    if (o) { props.push({ obj: o, cell: i, tree: isTree }); if (isTree) fuel[i] = 100; else if (name.startsWith('plant') || name.startsWith('flower')) fuel[i] = 40; }
+    if (reserved.has(i) || water[i]) continue;
+    const lat = Math.abs(dirs[i].y), h = heights[i], mo = M[i], cl = clim[i];
+    const dry = 1 - ss(16, 34, mo + cl * 26), cold = ss(.58, .8, lat + Math.max(0, h) * .035), wet = ss(36, 52, mo + cl * 18);
+    let name, isTree = false, dens = .07, sc = 3, fl = 0;
+    if (cold > .5 || h > 4.6) { dens = .1; if (rnd() < .55) { name = rnd() < .7 ? 'tree_pineTallA' : 'tree_pineRoundA'; isTree = true; sc = 3.4; } else name = rnd() < .5 ? 'rock_smallA' : 'rock_tallA'; }
+    else if (dry > .55 && h < 2.4) { dens = .055; if (rnd() < .5) { name = 'cactus'; sc = 2.6; fl = 20; } else name = rnd() < .6 ? 'rock_tallA' : 'rockLarge'; }
+    else if (wet > .5 && h < 1.8) { dens = .12; if (rnd() < .6) { name = rnd() < .5 ? 'tree_fat' : 'treeHigh'; isTree = true; sc = 3.4; } else { name = rnd() < .5 ? 'plant_bush' : 'mushroom_redGroup'; fl = 40; } }
+    else { isTree = rnd() < .55; name = isTree ? TREES[Math.floor(rnd() * TREES.length)] : DECO[Math.floor(rnd() * DECO.length)]; sc = isTree ? 3.4 : 3; if (!isTree && (name.startsWith('plant') || name.startsWith('flower'))) fl = 40; }
+    if (rnd() > dens) continue;
+    const o = name === 'cactus' ? placeCactus(i, sc, rnd() * 6) : await place(name, i, sc, rnd() * 6);
+    if (o) { props.push({ obj: o, cell: i, tree: isTree }); if (isTree) fuel[i] = 100; else if (fl) fuel[i] = fl; }
   }
 }
 function labelTex(txt) { const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'); x.fillStyle = '#e8741f'; x.strokeStyle = '#ffe6b0'; x.lineWidth = 8; x.beginPath(); x.arc(64, 64, 52, 0, 7); x.stroke(); x.fill(); x.fillStyle = '#fff2d0'; x.font = 'bold 84px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(txt, 64, 70); return new THREE.CanvasTexture(c); }
@@ -378,7 +398,7 @@ function renderHud() {
 $('hearts').addEventListener('click', () => { const l = $('list'); l.style.display = l.style.display === 'block' ? 'none' : 'block'; renderHud(); });
 let nearQ = null;
 
-const CL = { sea: new THREE.Color(0x33b5d6), shallow: new THREE.Color(0x9fe0d8), foam: new THREE.Color(0xeafbff), deep: new THREE.Color(0x1f7ea8), sand: new THREE.Color(0xe8d79c), desert: new THREE.Color(0xe2b96e), jungle: new THREE.Color(0x3f8f4a), soil: new THREE.Color(0xc9ad74), grass: new THREE.Color(0x8cc65c), forest: new THREE.Color(0x679c50), rock: new THREE.Color(0x9d998f), snow: new THREE.Color(0xf2f6f8), ice: new THREE.Color(0xbfdfe9), lava: new THREE.Color(0xff6a24), glow: new THREE.Color(0xffb060), char: new THREE.Color(0x2a2220) };
+const CL = { sea: new THREE.Color(0x33b5d6), shallow: new THREE.Color(0x9fe0d8), foam: new THREE.Color(0xeafbff), deep: new THREE.Color(0x175e86), sand: new THREE.Color(0xe8d79c), desert: new THREE.Color(0xdfa94f), jungle: new THREE.Color(0x2e7d3f), soil: new THREE.Color(0xc9ad74), grass: new THREE.Color(0x8cc65c), forest: new THREE.Color(0x679c50), rock: new THREE.Color(0x8b8578), snow: new THREE.Color(0xfbfdff), ice: new THREE.Color(0xbfdfe9), lava: new THREE.Color(0xff6a24), glow: new THREE.Color(0xffb060), char: new THREE.Color(0x2a2220) };
 const sM = new Float32Array(N), sM2 = new Float32Array(N);
 function updateColors(tm = 0) {
   for (let i = 0; i < N; i++) { let s = M[i]; const nb = nbr[i]; for (let j = 0; j < nb.length; j++) s += M[nb[j]]; sM[i] = s / (nb.length + 1); }
@@ -395,8 +415,8 @@ function updateColors(tm = 0) {
       const cold = ss(.58, .8, lat + Math.max(0, h) * .035);
       const gr = ss(10, 30, mo + cl * 10);
       c = tmpC.copy(CL.soil).lerp(CL.grass, .5 + .5 * gr);
-      c.lerp(CL.jungle, ss(36, 52, mo + cl * 18) * (1 - cold) * (1 - ss(1.7, 2.7, h)) * .55);
-      c.lerp(CL.desert, dry * (1 - cold) * (1 - ss(2.4, 3.4, h)) * .9);
+      c.lerp(CL.jungle, ss(36, 52, mo + cl * 18) * (1 - cold) * (1 - ss(1.7, 2.7, h)) * .72);
+      c.lerp(CL.desert, dry * (1 - cold) * (1 - ss(2.4, 3.4, h)));
       c.lerp(CL.rock, ss(2.6, 4.0, h) * .9);
       c.lerp(CL.snow, Math.max(ss(4.6, 6.2, h), cold * .9));
       c.lerp(CL.sand, sandW[i] * (1 - ss(1.3, 2.3, h)));
