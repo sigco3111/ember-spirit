@@ -272,6 +272,13 @@ async function populate() {
   for (const q of Q) {
     q.lamp = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTex('!'), depthTest: true, depthWrite: false, transparent: true }));
     q.lamp.scale.set(4.6, 4.6, 1); q.lamp.position.copy(q.dir).multiplyScalar(R + 9); q.lamp.renderOrder = 10; scene.add(q.lamp);
+    // ground ring showing the restoration area + pole from ground to the lamp
+    { let rr = 0; for (const c of q.cells) rr = Math.max(rr, dirs[c].distanceTo(dirs[q.cell]) * R); rr = Math.max(4, rr * .8); q.ringR = rr;
+      const gh = Math.max(heights[q.cell], .2); q.gh = gh;
+      const ring = new THREE.Mesh(new THREE.RingGeometry(rr - .5, rr, 56), new THREE.MeshBasicMaterial({ color: 0xffe9a0, transparent: true, opacity: .6, side: THREE.DoubleSide, depthWrite: false }));
+      const up = q.dir.clone(); ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), up); ring.position.copy(up).multiplyScalar(R + gh + 1.6); ring.renderOrder = 4; scene.add(ring); q.ring = ring;
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(.12, .12, 6, 6), new THREE.MeshBasicMaterial({ color: 0xffe9a0, transparent: true, opacity: .5 }));
+      pole.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up); pole.position.copy(up).multiplyScalar(R + gh + 4); scene.add(pole); q.pole = pole; }
   }
   // remnant groves: 3 surviving pockets of life (seed sources), away from zone sites
   const gdirs = [0, 3, 7].map((i) => ico[i].clone().add(ico[(i + 1) % 12]).normalize());
@@ -581,10 +588,11 @@ async function spawnAnimal(sp, cell, scaleMul = 1) {
   const g = await loadGlbA(sp); if (!g) return null;
   const obj = SkeletonUtils.clone(g.scene);
   obj.traverse((x) => { if (x.isMesh) x.frustumCulled = false; });
-  const bb = new THREE.Box3().setFromObject(obj); const size = bb.getSize(new THREE.Vector3());
+  const skBox = (o) => { o.updateMatrixWorld(true); o.traverse((x) => { if (x.isSkinnedMesh) x.skeleton.update(); }); return new THREE.Box3().expandByObject(o, true); };
+  const bb = skBox(obj); const size = bb.getSize(new THREE.Vector3());
   const baseScale = def[0] / (size.y || 1);
   obj.scale.setScalar(baseScale * scaleMul);
-  const bb2 = new THREE.Box3().setFromObject(obj); obj.position.y -= bb2.min.y;
+  const bb2 = skBox(obj); obj.position.y -= bb2.min.y;
   const wrap = new THREE.Group(); wrap.add(obj); scene.add(wrap);
   const mixer = new THREE.AnimationMixer(obj); const clips = {};
   for (const c of g.animations) clips[c.name.split('|').pop()] = mixer.clipAction(c);
@@ -774,6 +782,7 @@ function guide() {
   const nearW = () => { const c = nearestCell((i) => water[i]); return c >= 0 ? dirs[c] : null; };
   const pk0 = started ? nearestPickup() : null;
   if (pk0 && pk0.kind === 'water' && !hasW) { return { target: null, tname: '', step: '💧 Space: 물 푸기 (물통 ' + cnt().w + '/' + BAG_W + ')' }; }
+  if (nz && !hasA && !hasP && !hasW && nz.dir.angleTo(sDir) * R < (nz.ringR || 6)) { let m2 = 0; for (const c of nz.cells) { const p = plantAt.get(c); if (p && p.stage === 2) m2 += p.fit ? 1 : .65; } return { target: null, tname: '', step: '📍 ' + nz.name + ' 복원 구역 안 · 🌳 다 자란 식물 ' + Math.floor(m2) + '/4 · 🌱 생명도 ' + Math.round((nz.lifeAvg || 0) * 100) + '/50% · 🐾 동물 ' + (nz.animalOk ? '✔' : '필요') }; }
   if (visitMarks.length && !hasA && !hasP && !hasW) { const v = visitMarks[0]; return { target: v.a.dir, tname: v.a.name, step: '🐾 새 친구가 찾아왔어요! 화살표 쪽으로 가 보세요' }; }
   if (hasA) { target = nz ? nz.dir : null; tname = nz ? nz.name : ''; step = '🐾 동물을 ' + (nz ? '❗ ' + nz.name + ' 쪽' : '어울리는 지역') + '에 내려놓으세요 (Space)'; }
   else if (hasP) { if (dry && hasW) { step = '💧 Space: 물을 주며 심기'; }
@@ -914,8 +923,9 @@ function updateEco(dt) {
         cands.sort((x, y) => dirs[x.cell].angleTo(sDir) - dirs[y.cell].angleTo(sDir));
         const p = cands[0];
         const spList = BIOME_ANIMALS[biomeOf(p.cell)]; const sp = spList[(Math.random() * spList.length) | 0];
-        const free = cellsNear(p.cell, 2).filter((c) => !water[c] && !pond[c] && !plantAt.has(c));
-        if (free.length) spawnAnimal(sp, free[(Math.random() * free.length) | 0]).then((a) => { if (a) { heartBurst(a, 14); const mk = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTex('🐾'), depthTest: false, depthWrite: false, transparent: true })); mk.scale.set(1.5, 1.5, 1); mk.renderOrder = 12; scene.add(mk); visitMarks.push({ a, mk, t: 40 }); say('🐾 숲 소리에 이끌려 ' + a.name + '(이)가 찾아왔어요! 머리 위 🐾 표시를 찾아보세요', 5); } });
+        const free = cellsNear(p.cell, 3).filter((c) => !water[c] && !pond[c] && !plantAt.has(c) && !nbr[c].some((n) => plantAt.has(n)));
+        if (!free.length) free.push(...cellsNear(p.cell, 3).filter((c) => !water[c] && !pond[c] && !plantAt.has(c)));
+        if (free.length) spawnAnimal(sp, free[(Math.random() * free.length) | 0], 1.2).then((a) => { if (a) { heartBurst(a, 14); const mk = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTex('🐾'), depthTest: false, depthWrite: false, transparent: true })); mk.scale.set(1.3, 1.3, 1); mk.renderOrder = 12; scene.add(mk); const halo = new THREE.Mesh(new THREE.CircleGeometry(2.2, 28), new THREE.MeshBasicMaterial({ color: 0xff9ec8, transparent: true, opacity: .55, depthWrite: false, side: THREE.DoubleSide })); halo.renderOrder = 5; scene.add(halo); visitMarks.push({ a, mk, halo, t: 40 }); say('🐾 숲 소리에 이끌려 ' + a.name + '(이)가 찾아왔어요! 머리 위 🐾 표시를 찾아보세요', 5); } });
       }
     }
   }
@@ -942,7 +952,7 @@ function updateEco(dt) {
 }
 function renderHud() {
   const nd = Q.filter((q) => q.done).length;
-  $('hearts').innerHTML = Q.map((q) => `<span class="h ${q.done ? 'on' : ''}">♥</span>`).join('') + ` <small style="opacity:.8;letter-spacing:0">${nd}/12</small>`;
+  $('hearts').title = '복원한 지역 수 (탭하면 목록)'; $('hearts').innerHTML = '<small style="opacity:.85;letter-spacing:0">복원 지역</small> ' + Q.map((q) => `<span class="h ${q.done ? 'on' : ''}">♥</span>`).join('') + ` <small style="opacity:.8;letter-spacing:0">${nd}/12</small>`;
   const lst = $('list');
   if (lst.style.display === 'block') lst.innerHTML = Q.map((q) => `<div class="${q.done ? 'done' : 'on'}">${q.id}. ${q.name} ${q.done ? '✔' : Math.round((q.lifeAvg || 0) * 100) + '%'}${q.animalOk ? ' 🐾' : ''}</div>`).join('');
   const card = $('card');
@@ -1059,9 +1069,9 @@ function frame(now) {
     if (Math.random() < .35) emit(q.dir.clone().multiplyScalar(R + 4), q.dir.clone().multiplyScalar(2.5 + Math.random() * 2).add(new THREE.Vector3().randomDirection().multiplyScalar(.8)), q.id === 6 || q.id === 10 ? [.55, .5, .5] : [1, .5 + Math.random() * .4, .6], 1.8);
   }
   for (const g of clouds) { g.position.applyAxisAngle(g.userData.ax, g.userData.sp * dt); g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), g.position.clone().normalize()); }
-  for (let i = visitMarks.length - 1; i >= 0; i--) { const v = visitMarks[i]; v.t -= dt; if (v.t <= 0 || !animals.includes(v.a)) { scene.remove(v.mk); visitMarks.splice(i, 1); continue; } v.mk.position.copy(v.a.dir).multiplyScalar(R + qheight(v.a.cell) + 4 + Math.sin(now * .006) * .5); }
+  for (let i = visitMarks.length - 1; i >= 0; i--) { const v = visitMarks[i]; v.t -= dt; if (v.t <= 0 || !animals.includes(v.a)) { scene.remove(v.mk); scene.remove(v.halo); visitMarks.splice(i, 1); continue; } v.halo.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), v.a.dir); v.halo.position.copy(v.a.dir).multiplyScalar(R + qheight(v.a.cell) + .35); v.halo.scale.setScalar(1 + .12 * Math.sin(now * .006)); v.mk.position.copy(v.a.dir).multiplyScalar(R + qheight(v.a.cell) + 4 + Math.sin(now * .006) * .5); }
   // quest lamps
-  for (const q of Q) if (q.lamp) { q.lamp.visible = !q.done && !q.locked; q.lamp.position.copy(q.dir).multiplyScalar(R + 13 + Math.sin(now * .004 + q.id) * .8); }
+  for (const q of Q) if (q.lamp) { q.lamp.visible = !q.done && !q.locked; if (q.ring) { q.ring.visible = q.pole.visible = !q.done && !q.locked; q.ring.material.opacity = .45 + .2 * Math.sin(now * .004 + q.id); } q.lamp.position.copy(q.dir).multiplyScalar(R + (q.gh || 0) + 8.5 + Math.sin(now * .004 + q.id) * .5); }
   // particles
   for (let i = parts.length - 1; i >= 0; i--) { const p = parts[i]; p.life -= dt; if (p.life <= 0) { parts.splice(i, 1); continue; } p.p.addScaledVector(p.v, dt); }
   for (let i = 0; i < PMAX; i++) { const p = parts[i]; if (p) { pPos.set([p.p.x, p.p.y, p.p.z], i * 3); const k = p.life / p.max; pCol.set([p.c[0] * k, p.c[1] * k, p.c[2] * k], i * 3); } else { pPos.set([0, 0, 0], i * 3); pCol.set([0, 0, 0], i * 3); } }
@@ -1112,7 +1122,7 @@ async function restoreRun() {
 }
 let runSaveRestored = false;
 populate().then(async () => { await restoreRun(); updateColors(0); window.__ready = true; $('press').textContent = ('ontouchstart' in window) ? '화면을 터치하세요' : '아무 키나 누르세요'; });
-window.__dbg = { get actInfo() { return curAct ? { t: curAct.t, c: curAct.c.toString(16), icon: curAct.icon } : null; }, life, plants, carry, pond, biomeOf, water, heights, animals, spawnAnimal, spawnPlant, plantAt, ghost, saveRun, get restored(){ return runSaveRestored; }, get ending(){ return ending; }, act: () => doAction(), tick(sec){ for (let k = 0; k < sec * 10; k++) updateEco(.1); }, get curA(){ return curA; }, get actT(){ return actT; }, get clipT(){ return curA && clips[curA] ? clips[curA].time : -1; }, get anims(){ return Object.keys(clips); }, get mixerOn(){ return !!mixer; }, get wizErr(){ return window.__wizErr || null; }, get wizN(){ return g_animN; }, eco: () => lastEco, M, tpCell(i){ sDir.copy(dirs[i]); sCell = i; sHead.set(0, 1, 0).addScaledVector(sDir, -sDir.y).normalize(); }, get orbit(){ return { on: orbit.on, yaw: orbit.yaw, pitch: orbit.pitch, dist: orbit.dist }; }, get waterN(){ let a=0; for (let i=0;i<N;i++) a+=water[i]; return a; }, N, get hmin(){ return Math.min(...heights); }, tp(i){ const q=Q[i]; sDir.copy(q.dir); sCell=q.cell; sHead.set(0,1,0).addScaledVector(sDir,-sDir.y).normalize(); }, get energy(){return energy}, camera, renderer, scene, sun, planet, hemi, Q, H, M, W, burn, get sCell() { return sCell; }, nbr, dirs, setStarted: () => begin(), begin };
+window.__dbg = { THREE, R, spirit, camera, scene, visitMarks, get actInfo() { return curAct ? { t: curAct.t, c: curAct.c.toString(16), icon: curAct.icon } : null; }, life, plants, carry, pond, biomeOf, water, heights, animals, spawnAnimal, spawnPlant, plantAt, ghost, saveRun, get restored(){ return runSaveRestored; }, get ending(){ return ending; }, act: () => doAction(), tick(sec){ for (let k = 0; k < sec * 10; k++) updateEco(.1); }, get curA(){ return curA; }, get actT(){ return actT; }, get clipT(){ return curA && clips[curA] ? clips[curA].time : -1; }, get anims(){ return Object.keys(clips); }, get mixerOn(){ return !!mixer; }, get wizErr(){ return window.__wizErr || null; }, get wizN(){ return g_animN; }, eco: () => lastEco, M, tpCell(i){ sDir.copy(dirs[i]); sCell = i; sHead.set(0, 1, 0).addScaledVector(sDir, -sDir.y).normalize(); }, get orbit(){ return { on: orbit.on, yaw: orbit.yaw, pitch: orbit.pitch, dist: orbit.dist }; }, get waterN(){ let a=0; for (let i=0;i<N;i++) a+=water[i]; return a; }, N, get hmin(){ return Math.min(...heights); }, tp(i){ const q=Q[i]; sDir.copy(q.dir); sCell=q.cell; sHead.set(0,1,0).addScaledVector(sDir,-sDir.y).normalize(); }, get energy(){return energy}, camera, renderer, scene, sun, planet, hemi, Q, H, M, W, burn, get sCell() { return sCell; }, nbr, dirs, setStarted: () => begin(), begin };
 
 // ---------- run summary / meta progression
 const UPS = { energy: ['불씨 용량 +20', '시작 에너지와 최대치'], reach: ['열 범위/세기', '불어넣기 범위 +1칸(2단계부터), 세기 +15%'], regen: ['불씨 회복', '화덕/불 위에서 회복 +25%'] };
