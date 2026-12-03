@@ -721,7 +721,8 @@ function pickupItem(pk) {
 }
 // wet-spot rings: show where water was poured, fading as the soil dries
 const wetRings = [];
-function addWetRing(cell) {
+function addWetRing(cell) { return;
+  /* rings removed: wet soil is shown by ground color only */
   let r = wetRings.find((w) => w.cell === cell);
   if (!r) {
     const m = new THREE.Mesh(new THREE.RingGeometry(1.4, 3.0, 28), new THREE.MeshBasicMaterial({ color: 0x7fd8ff, transparent: true, opacity: .8, depthWrite: false, side: THREE.DoubleSide }));
@@ -731,7 +732,7 @@ function addWetRing(cell) {
   r.m.position.copy(dirs[cell]).multiplyScalar(R + qheight(cell) + .22);
   r.m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dirs[cell]);
 }
-function updateWetRings(tm) {
+function updateWetRings(tm) { return;
   for (let i = wetRings.length - 1; i >= 0; i--) { const w = wetRings[i]; const f = (M[w.cell] - 34) / 50; if (f <= 0) { scene.remove(w.m); wetRings.splice(i, 1); continue; } w.m.material.opacity = Math.min(.9, f+.15) * (.75 + .25 * Math.sin(tm * .004)); }
 }
 // goal guide: what to do next + arrow to the target
@@ -745,8 +746,9 @@ function guide() {
   const wetHere = M[sCell] >= 60 && !water[sCell] && !pond[sCell];
   const nearW = () => { const c = nearestCell((i) => water[i]); return c >= 0 ? dirs[c] : null; };
   if (hasA) { target = nz ? nz.dir : null; tname = nz ? nz.name : ''; step = '🐾 동물을 ' + (nz ? '❗ ' + nz.name + ' 쪽' : '어울리는 지역') + '에 내려놓으세요 (Space)'; }
+  else if (hasP) { if (dry && hasW) { step = '💧 Space: 물을 주며 심기'; }
+  else if (dry) { const wc = nearestCell((i) => !water[i] && !pond[i] && M[i] >= 40); if (wc >= 0 && dirs[wc].dot(sDir) > .9) { target = dirs[wc]; tname = '젖은 땅'; step = '젖은 땅(어두운 색)에 심으세요'; } else { target = nearW(); tname = '물가'; step = '물이 필요해요: 물가에서 💧 푼 뒤 오세요 (💧 들고 Space = 물주며 심기)'; } } else { target = nz ? nz.dir : null; tname = nz ? nz.name : ''; step = '촉촉한 땅이에요. Space로 심으세요 (초록 원 = 딱 맞음)'; } }
   else if (hasW) { target = nz ? nz.dir : null; tname = nz ? nz.name : ''; step = wetHere ? '여긴 이미 젖었어요. 옆의 갈색 마른 땅으로 이동하세요' : dry ? '마른 땅이에요! Space로 💧 뿌리세요' : '❗ ' + (nz ? nz.name : '지역') + ' 쪽 갈색 마른 땅으로 가서 뿌리세요'; }
-  else if (hasP) { if (dry) { target = nearW(); tname = '물가'; step = '먼저 물이 필요해요: 물가에서 💧 푼 뒤 여기에 뿌리세요'; } else { target = nz ? nz.dir : null; tname = nz ? nz.name : ''; step = '촉촉한 땅이에요. Space로 심으세요 (초록 원 = 딱 맞음)'; } }
   else { const pk = started ? nearestPickup() : null; if (pk) { step = 'Space: ' + pk.label; } else { target = nearW(); tname = '물가'; step = '1) 파란 물가로 가서 💧 푸기 → 2) 갈색 땅에 뿌리기 → 3) 씨앗 심기'; } }
   return { target, tname, step };
 }
@@ -767,8 +769,7 @@ function renderGoal() {
 function placeItem() {
   // context choice: dry soil -> water first; moist -> seed/plant first
   let idx = -1;
-  if (M[sCell] < 35 && !water[sCell] && !pond[sCell]) idx = carry.findIndex((c) => c.type === 'water');
-  if (idx < 0) idx = carry.findIndex((c) => c.type !== 'water');
+  idx = carry.findIndex((c) => c.type !== 'water');
   if (idx < 0) idx = 0;
   const it = carry.splice(idx, 1)[0];
   playA('Spell1', true);
@@ -786,7 +787,7 @@ function placeItem() {
     const pondOk = !water[sCell] && !pond[sCell] && heights[sCell] < .9;
     if (wetNow && !pondOk) { carry.splice(idx, 0, it); addWetRing(sCell); say('💧 여긴 이미 촉촉해요 (물은 그대로 있어요). 갈색 마른 땅으로 옮겨 뿌리거나 씨앗을 심으세요', 3); return; }
     addWetRing(sCell);
-    for (const c of cellsNear(sCell, 2)) M[c] = Math.min(90, M[c] + 55);
+    for (const c of cellsNear(sCell, 3)) M[c] = Math.min(90, M[c] + 60);
     M[sCell] = 90;
     for (let k = 0; k < 14; k++) emit(dirs[sCell].clone().multiplyScalar(R + qheight(sCell) + 2), dirs[sCell].clone().multiplyScalar(3).add(new THREE.Vector3().randomDirection().multiplyScalar(2)), [.45, .8, 1], .9);
     if (!water[sCell] && !pond[sCell] && heights[sCell] < .9) {
@@ -801,13 +802,21 @@ function placeItem() {
   // planting
   if (water[sCell] || pond[sCell]) { carry.unshift(it); say('물 위엔 못 심어요', 1.8); return; }
   if (plantAt.has(sCell)) { carry.unshift(it); say('여긴 이미 심어져 있어요', 1.8); return; }
-  if (M[sCell] < 35) { carry.unshift(it); say('먼저 물을 뿌려 흙을 적셔 주세요', 2); return; }
+  let autoW = false;
+  if (M[sCell] < 35) {
+    const wi = carry.findIndex((c) => c.type === 'water');
+    if (wi < 0) { carry.unshift(it); say('💧 마른 땅이에요. 물을 먼저 푸거나 젖은 땅(어두운 색)에 심으세요', 2.4); return; }
+    carry.splice(wi, 1); autoW = true;
+    for (const c of cellsNear(sCell, 3)) M[c] = Math.min(90, M[c] + 60);
+    M[sCell] = 90;
+    for (let k = 0; k < 14; k++) emit(dirs[sCell].clone().multiplyScalar(R + qheight(sCell) + 2), dirs[sCell].clone().multiplyScalar(3).add(new THREE.Vector3().randomDirection().multiplyScalar(2)), [.45, .8, 1], .9);
+  }
   const stage = it.type === 'plant' ? 1 : 0;
-  spawnPlant(sCell, it.biome, stage).then((p) => { if (p) { growVisual(p); if (!p.healthy) say('🥀 이 바이옴엔 맞지 않아 시들어요 (다시 들어 옮길 수 있어요)', 2.6); else say('🌱 ' + BIOME_KO[it.biome] + ' 씨앗을 심었어요', 1.6); } });
+  spawnPlant(sCell, it.biome, stage).then((p) => { if (p) { growVisual(p); if (!p.healthy) say('🥀 이 바이옴엔 맞지 않아 시들어요 (다시 들어 옮길 수 있어요)', 2.6); else say((autoW ? '💧 물을 주며 ' : '🌱 ') + BIOME_KO[it.biome] + ' 씨앗을 심었어요', 1.8); } });
 }
 function updateEco(dt) {
   // moisture relaxes toward dry baseline (except open water / ponds)
-  for (let i = 0; i < N; i++) { if (water[i] || pond[i]) continue; const base = 12 + clim[i] * 8; M[i] += (base - M[i]) * .004; }
+  for (let i = 0; i < N; i++) { if (water[i] || pond[i]) continue; const base = 12 + clim[i] * 8; M[i] += (base - M[i]) * .0007; }
   // growth + spread
   for (const p of plants) {
     p.t += dt;
@@ -966,7 +975,7 @@ function frame(now) {
     for (let i = 0; i < N; i += 7) if (steam[i] > 25 && Math.random() < .15) emit(dirs[i].clone().multiplyScalar(R + qheight(i) + 1), dirs[i].clone().multiplyScalar(3), [.85, .85, .9], 1.6);
     const plantIt = carry.find((c) => c.type === 'seed' || c.type === 'plant');
     if (plantIt && !water[sCell] && !pond[sCell]) {
-      const ok = !plantAt.has(sCell) && M[sCell] >= 35;
+      const ok = !plantAt.has(sCell) && (M[sCell] >= 35 || carry.some((c) => c.type === 'water'));
       ghost.material.color.set(ok ? (biomeOf(sCell) === plantIt.biome ? 0x7dff8a : 0xffd94d) : 0xff5a4d);
       ghost.position.copy(sDir).multiplyScalar(R + qheight(sCell) + .25);
       ghost.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), sDir);
