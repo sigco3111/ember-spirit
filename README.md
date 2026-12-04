@@ -3,7 +3,7 @@
 메마른 작은 행성에 물을 뿌리고 식물을 심어, 12개 지역의 생태계를 되살리는 타이니 플래닛 3D 힐링 게임.
 [HelgeSverre/mizzle](https://github.com/HelgeSverre/mizzle)의 오마주입니다. 규칙과 에셋, 분위기는 새로 구성했습니다.
 
-**플레이**: https://sigco3111.github.io/ember-spirit/
+**플레이**: https://sigco3111.github.io/garden-planet/
 
 | 타이틀 | 플레이 | 엔딩 |
 | --- | --- | --- |
