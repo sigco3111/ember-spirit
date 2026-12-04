@@ -727,11 +727,21 @@ function nearestPickup() {
 const BAG_W = 5, BAG_S = 5;
 const cnt = () => ({ w: carry.filter((c) => c.type === 'water').length, s: carry.filter((c) => c.type === 'seed' || c.type === 'plant').length, a: carry.filter((c) => c.type === 'animal').length });
 function canPick(pk) { const n = cnt(); if (pk.kind === 'water') return n.w < BAG_W; if (pk.kind === 'seed' || pk.kind === 'plant') return n.s < BAG_S; if (pk.kind === 'animal') return n.a < 1; return true; }
+// an animal in the arms goes down first when this spot is inside a zone that still needs that kind of animal, or when no seed can be planted here
+function animalFirstIdx() {
+  const ai = carry.findIndex((c) => c.type === 'animal'); if (ai < 0 || water[sCell] || pond[sCell]) return -1;
+  const q = Q.find((z) => !z.done && !z.animalOk && z.cells.includes(sCell));
+  if (q && (BIOME_ANIMALS[biomeOf(q.cell)] || []).includes(carry[ai].species)) return ai;
+  const n = cnt(); const wetOk = M[sCell] >= 35 || n.w > 0;
+  if (!(n.s > 0 && !plantAt.has(sCell) && wetOk)) return ai;
+  return -1;
+}
 // what will Space do right now? (drives both the action and the foot-disc color)
 function decideAction() {
   const pk = nearestPickup(); const n = cnt();
   const wetOk = M[sCell] >= 35 || n.w > 0;
   const canPlantHere = n.s > 0 && !water[sCell] && !pond[sCell] && !plantAt.has(sCell) && wetOk;
+  if (animalFirstIdx() >= 0 && !(pk && pk.kind === 'animal')) return { t: 'place', c: 0xf7a6d0, icon: '💗' };
   if (pk && canPick(pk)) {
     if (pk.kind === 'water' && n.w === 0) return { t: 'pick', pk, c: 0x7fd0ff, icon: '🔵' };
     if (canPlantHere && pk.kind === 'water') return { t: 'place', c: 0x9be37a, icon: '🟩' };
@@ -844,7 +854,7 @@ function renderGoal() {
 function placeItem() {
   // context choice: dry soil -> water first; moist -> seed/plant first
   let idx = -1;
-  idx = carry.findIndex((c) => c.type !== 'water');
+  idx = animalFirstIdx(); if (idx < 0) idx = carry.findIndex((c) => c.type !== 'water');
   if (idx < 0) idx = 0;
   const it = carry.splice(idx, 1)[0];
   playA('Spell1', true);
@@ -944,8 +954,9 @@ function updateEco(dt) {
   arriveT += dt;
   if (arriveT > 20 && started) {
     arriveT = 0;
-    if (animals.length < 30) {
-      const cands = [];
+    const needy = Q.filter((q) => !q.done && q.hinted && !q.animalOk && !water[q.cell]);
+    if (animals.length < 30 || needy.length) {
+      let cands = [];
       for (const p of plants) {
         if (p.stage < 2 || !BIOME_ANIMALS[biomeOf(p.cell)]) continue;
         const near = cellsNear(p.cell, 3);
@@ -955,8 +966,10 @@ function updateEco(dt) {
         if (animals.some((a) => !a.swim && wide.includes(a.cell) && BIOME_ANIMALS[biomeOf(p.cell)].includes(a.species))) continue;
         cands.push(p);
       }
+      const inNeed = (c) => needy.some((q) => q.cells.includes(c.cell)) ? 0 : 1;
+      if (animals.length >= 30) cands = cands.filter((c) => inNeed(c) === 0);
       if (cands.length) {
-        cands.sort((x, y) => dirs[x.cell].angleTo(sDir) - dirs[y.cell].angleTo(sDir));
+        cands.sort((x, y) => (inNeed(x) - inNeed(y)) || (dirs[x.cell].angleTo(sDir) - dirs[y.cell].angleTo(sDir)));
         const p = cands[0];
         const spList = BIOME_ANIMALS[biomeOf(p.cell)]; const sp = spList[(Math.random() * spList.length) | 0];
         const free = cellsNear(p.cell, 3).filter((c) => !water[c] && !pond[c] && !plantAt.has(c) && !nbr[c].some((n) => plantAt.has(n)));
